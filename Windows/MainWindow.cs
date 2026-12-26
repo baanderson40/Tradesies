@@ -354,7 +354,7 @@ public sealed class MainWindow : Window
         }
 
         if (!running && !IsMule && !HasRunnablePlan()) Wrapped("No enabled plan has both characters and items.", Warn);
-        if (!Nav.Available) Wrapped("vnavmesh is not available: walking will fail.", Warn);
+        if (!Nav.Available) Wrapped($"Navigation is not ready ({Nav.Status().Text}): walking will wait or fail.", Warn);
 
         // run progress
         if (running)
@@ -516,7 +516,7 @@ public sealed class MainWindow : Window
         return clicked;
     }
 
-    /// <summary>Status tag with a coloured dot, such as "vnavmesh - ready".</summary>
+    /// <summary>Status tag with a coloured dot, such as "MappingTheRealm - ready".</summary>
     private void StatusChip(string label, bool ok, string state)
     {
         var s = ImGuiHelpers.GlobalScale;
@@ -690,7 +690,7 @@ public sealed class MainWindow : Window
         }
 
         characters.GetAll();
-        StatusChip("vnavmesh", Nav.Available, Nav.Available ? "ready" : "not available");
+        StatusChip("MappingTheRealm", Nav.Available, Nav.Status().Ready ? "ready" : Nav.Status().Text);
         ImGui.SameLine();
         StatusChip("AutoRetainer", characters.Available, characters.Available ? "ok" : "not available");
         EndCard();

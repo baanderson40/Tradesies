@@ -1,93 +1,103 @@
 using System;
 using System.Numerics;
-using Dalamud.Plugin.Ipc;
-using Dalamud.Plugin.Ipc.Exceptions;
+using System.Threading;
+using System.Threading.Tasks;
+using Tradesies.Game.Mtr;
+using Tradesies.Logic;
 
 namespace Tradesies.Game;
 
-/// <summary>vnavmesh IPC wrapper.</summary>
+/// <summary>Runs code on the framework thread for the game-free walking logic.</summary>
+public sealed class FrameworkThread : IGameThread
+{
+    public Task<T> Run<T>(Func<T> f) => Fw.Run(f);
+}
+
+/// <summary>Navigation through MappingTheRealm: readiness, walking, snapping.</summary>
 public static class Nav
 {
-    private static ICallGateSubscriber<bool>? isReady;
-    private static ICallGateSubscriber<Vector3, bool, float, bool>? moveClose;
-    private static ICallGateSubscriber<Vector3, bool, bool>? moveTo;
-    private static ICallGateSubscriber<Vector3, float, float, Vector3?>? nearest;
-    private static ICallGateSubscriber<bool>? pathfinding;
-    private static ICallGateSubscriber<bool>? running;
-    private static ICallGateSubscriber<object>? stop;
+    private static MtrClient? client;
+    private static MtrNavigator? navigator;
+    private static WalkController? walker;
+    private static NavStatus cached = new(NavState.Missing, "not checked");
+    private static DateTime cachedAt = DateTime.MinValue;
+    private static INavRoute? nudge;
 
     public static void Init()
     {
-        var pi = Plugin.PluginInterface;
-        isReady = pi.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady");
-        moveClose = pi.GetIpcSubscriber<Vector3, bool, float, bool>("vnavmesh.SimpleMove.PathfindAndMoveCloseTo");
-        moveTo = pi.GetIpcSubscriber<Vector3, bool, bool>("vnavmesh.SimpleMove.PathfindAndMoveTo");
-        nearest = pi.GetIpcSubscriber<Vector3, float, float, Vector3?>("vnavmesh.Query.Mesh.NearestPoint");
-        pathfinding = pi.GetIpcSubscriber<bool>("vnavmesh.SimpleMove.PathfindInProgress");
-        running = pi.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning");
-        stop = pi.GetIpcSubscriber<object>("vnavmesh.Path.Stop");
+        client = new MtrClient(Plugin.PluginInterface);
+        navigator = new MtrNavigator(client);
+        walker = new WalkController(navigator, new FrameworkThread(),
+            () => Plugin.ObjectsLocalPlayer()?.Position ?? Vector3.Zero, new SystemClock(),
+            new NavLog(Log.Info, Log.Debug, Log.Warn));
     }
 
-    public static bool Available
+    public static MtrClient Client => client!;
+
+    public static WalkController Walker => walker!;
+
+    /// <summary>Readiness of MappingTheRealm and the mesh for the current zone. Framework thread. Cached for half a second.</summary>
+    public static NavStatus Status()
     {
-        get
-        {
-            try { return isReady!.InvokeFunc(); }
-            catch (IpcNotReadyError) { return false; }
-            catch (Exception ex) { Log.Debug($"nav: IsReady failed: {ex.Message}"); return false; }
-        }
+        if (DateTime.UtcNow - cachedAt < TimeSpan.FromMilliseconds(500)) return cached;
+        cached = Read();
+        cachedAt = DateTime.UtcNow;
+        return cached;
     }
 
-    public static bool Busy
-    {
-        get
-        {
-            try { return pathfinding!.InvokeFunc() || running!.InvokeFunc(); }
-            catch { return false; }
-        }
-    }
-
-    public static bool MoveCloseTo(Vector3 target, float range)
+    private static NavStatus Read()
     {
         try
         {
-            var ok = moveClose!.InvokeFunc(target, false, range);
-            Log.Debug($"nav: MoveCloseTo {target} range={range} -> {ok}");
-            return ok;
+            if (!client!.IsAvailable) return NavReadiness.Evaluate(false, 0, false, null, 0);
+            var v = client.ApiVersion;
+            var ready = client.IsReady;
+            var m = client.GetMeshStatus();
+            return NavReadiness.Evaluate(true, v, ready, new MeshInfo(m.TerritoryId, m.GroundReady, m.IsBuilding, m.Progress), Plugin.ClientState.TerritoryType);
         }
         catch (Exception ex)
         {
-            Log.Error("nav: MoveCloseTo failed (is vnavmesh installed?)", ex);
-            return false;
+            Log.Debug($"nav: status failed: {ex.Message}");
+            return new NavStatus(NavState.Missing, "MappingTheRealm is not answering");
         }
     }
 
-    /// <summary>Walk to this exact point.</summary>
-    public static bool MoveTo(Vector3 target)
-    {
-        try
-        {
-            var ok = moveTo!.InvokeFunc(target, false);
-            Log.Debug($"nav: MoveTo {target} -> {ok}");
-            return ok;
-        }
-        catch (Exception ex)
-        {
-            Log.Error("nav: MoveTo failed (is vnavmesh installed?)", ex);
-            return false;
-        }
-    }
+    public static bool Available => Status().Ready;
 
     /// <summary>Closest walkable point on the navmesh, or null if none is near.</summary>
     public static Vector3? NearestPoint(Vector3 p, float halfExtentXZ, float halfExtentY)
     {
-        try { return nearest!.InvokeFunc(p, halfExtentXZ, halfExtentY); }
+        try { return navigator!.NearestPoint(p, halfExtentXZ, halfExtentY); }
         catch (Exception ex) { Log.Debug($"nav: NearestPoint failed: {ex.Message}"); return null; }
     }
 
+    /// <summary>True while a step started with <see cref="NudgeToward"/> is still walking. Framework thread.</summary>
+    public static bool NudgeActive => nudge is { IsCompleted: false };
+
+    /// <summary>Start a short walk toward a point and return at once (framework thread). Does nothing while a nudge is walking.</summary>
+    public static void NudgeToward(Vector3 target, float range)
+    {
+        if (NudgeActive) return;
+        try
+        {
+            nudge = navigator!.StartMoveNear(target, range);
+            Log.Debug($"nav: nudge toward {target} range={range}");
+        }
+        catch (Exception ex) { Log.Warn($"nav: nudge failed: {ex.Message}"); nudge = null; }
+    }
+
+    /// <summary>Stop only a walk we started ourselves (a nudge). Never touches a route somebody else started.</summary>
+    public static void StopNudge()
+    {
+        if (!NudgeActive) return;
+        Stop();
+        nudge = null;
+    }
+
+    /// <summary>Stop all navigation (end of session or user stop). Framework thread.</summary>
     public static void Stop()
     {
-        try { stop!.InvokeAction(); Log.Debug("nav: stop"); }
+        try { client!.Stop(); Log.Debug("nav: stop"); }
         catch (Exception ex) { Log.Debug($"nav: stop failed: {ex.Message}"); }
     }
 }

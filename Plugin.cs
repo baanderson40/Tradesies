@@ -88,6 +88,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             case "start": session.Start(); break;
             case "stop": session.Stop(); break;
+            case "navprobe": Game.NavProbe.Start(); break;
             default: mainWindow.Toggle(); break;
         }
     }

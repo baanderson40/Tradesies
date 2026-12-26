@@ -43,17 +43,17 @@ public sealed class RoundRunner(Peer peer, string partnerName, ulong partnerCid,
             if (d > limit + 0.3f)
             {
                 // Out of trade range: walk toward the partner instead of sending a request that cannot work.
-                if (!Nav.Busy && DateTime.UtcNow - lastNudge > TimeSpan.FromSeconds(3))
+                if (!Nav.NudgeActive && DateTime.UtcNow - lastNudge > TimeSpan.FromSeconds(3))
                 {
                     lastNudge = DateTime.UtcNow;
                     Log.Info($"round: partner {d:0.0}y away (limit {limit:0.0}), stepping closer");
-                    Nav.MoveCloseTo(p.Position, Math.Max(1f, limit - 0.5f));
+                    Nav.NudgeToward(p.Position, Math.Max(1f, limit - 0.5f));
                 }
 
                 return false;
             }
 
-            if (Nav.Busy) Nav.Stop();
+            Nav.StopNudge();
             if (DateTime.UtcNow - lastRequest < TimeSpan.FromSeconds(5)) return false;
             if (requests >= 4)
                 throw new InvalidOperationException($"no trade window after {requests} requests (partner distance {d:0.0}y, limit {limit:0.0}y)");

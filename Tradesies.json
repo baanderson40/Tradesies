@@ -3,6 +3,6 @@
   "Name": "Tradesies",
   "InternalName": "Tradesies",
   "Punchline": "Trade items and gil between your characters.",
-  "Description": "A mule character collects (or hands out) items and gil to alt characters. Uses AutoRetainer for character discovery, Lifestream for relogging and travel, and vnavmesh for movement.",
+  "Description": "A mule character collects (or hands out) items and gil to alt characters. Uses AutoRetainer for character discovery, Lifestream for relogging and travel, and MappingTheRealm for movement.",
   "Tags": ["trade", "alts", "gil", "multibox"]
 }

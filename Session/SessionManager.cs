@@ -27,6 +27,9 @@ public sealed class SessionManager(Configuration cfg, Characters characters, Act
         cts = new CancellationTokenSource();
         var ct = cts.Token;
         Log.Info($"session: START role={cfg.Role}");
+        var nav = Nav.Status();
+        Log.Info($"session: navigation {nav.State}: {nav.Text}");
+        if (!nav.Installed) Log.Warn("session: MappingTheRealm is not available; walking will wait for it and then fail");
         var stats = new SessionStats();
         Stats = stats;
         Progress.Reset();

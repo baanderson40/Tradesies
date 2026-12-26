@@ -252,99 +252,27 @@ public static class Travel
 
     public static async Task MoveNear(Vector3 target, float tolerance, CancellationToken ct)
     {
-        Log.Info($"travel: moving near {target} (tol {tolerance})");
-        await Fw.WaitUntil(() => Nav.Available, TimeSpan.FromSeconds(60), "vnavmesh ready", ct, 500);
-        if (!await Fw.Run(() => Nav.MoveCloseTo(target, tolerance))) throw new InvalidOperationException("vnavmesh could not path");
-        await Task.Delay(500, ct);
-        await Fw.WaitUntil(() => !Nav.Busy || Dist(target) <= tolerance, TimeSpan.FromSeconds(90), "reach rendezvous", ct, 300);
-        await Fw.Run(Nav.Stop);
-        Log.Debug($"travel: arrived, distance {await Fw.Run(() => Dist(target)):0.0}");
+        await WaitNavReady(ct);
+        await Nav.Walker.MoveNearAsync(target, tolerance, ct);
+    }
+
+    private static async Task WaitNavReady(CancellationToken ct)
+    {
+        await Fw.WaitUntil(() => Nav.Available, TimeSpan.FromSeconds(60), "navigation ready", ct, 500, () => Nav.Status().Text);
     }
 
     /// <summary>Snap a random pick to the navmesh; tries a few picks (wedge first, then the fallback), then uses the last raw one.</summary>
-    private static async Task<Vector3> PickWalkable(Func<Vector3> pick, Func<Vector3>? fallback = null)
-    {
-        var p = pick();
-        for (var i = 0; i < 6; i++)
-        {
-            p = pick();
-            var snapped = await Fw.Run(() => Nav.NearestPoint(p, 2f, 4f));
-            if (snapped is { } s) return s;
-        }
-
-        if (fallback != null)
-        {
-            Log.Debug("meet: no walkable point on the approach side, trying the whole circle");
-            for (var i = 0; i < 6; i++)
-            {
-                p = fallback();
-                var snapped = await Fw.Run(() => Nav.NearestPoint(p, 2f, 4f));
-                if (snapped is { } s) return s;
-            }
-        }
-
-        Log.Warn($"meet: no walkable point found near {p}; using it unsnapped");
-        return p;
-    }
+    private static Task<Vector3> PickWalkable(Func<Vector3> pick, Func<Vector3>? fallback = null) =>
+        WalkableSnap.PickWalkable(pick, fallback, p => Fw.Run(() => Nav.NearestPoint(p, 2f, 4f)), new NavLog(Log.Info, Log.Debug, Log.Warn));
 
     /// <summary>
     /// Walk to this exact point and stop there. With a <paramref name="partner"/>, getting stuck (or timing out) while
-    /// already within <paramref name="partnerRange"/> of them counts as arrived. A stuck walk is restarted once.
+    /// already within <paramref name="partnerRange"/> of them counts as arrived. A stuck walk is restarted twice.
     /// </summary>
     public static async Task MoveToExact(Vector3 target, CancellationToken ct, Vector3? partner = null, float partnerRange = 0f)
     {
-        await Fw.WaitUntil(() => Nav.Available, TimeSpan.FromSeconds(60), "vnavmesh ready", ct, 500);
-        var restarts = 0;
-        if (!await Fw.Run(() => Nav.MoveTo(target))) throw new InvalidOperationException("vnavmesh could not path");
-        await Task.Delay(500, ct);
-        var started = DateTime.UtcNow;
-        var lastLog = started;
-        var lastMove = started;
-        var lastPos = await Fw.Run(() => Plugin.ObjectsLocalPlayer()?.Position ?? Vector3.Zero);
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            await Task.Delay(300, ct);
-            var (busy, pos) = await Fw.Run(() => (Nav.Busy, Plugin.ObjectsLocalPlayer()?.Position ?? Vector3.Zero));
-            var dTarget = Vector3.Distance(pos, target);
-            var dPartner = partner is { } pp ? Vector3.Distance(pos, pp) : -1f;
-            if (!busy || dTarget <= 0.7f) break;
-            var now = DateTime.UtcNow;
-            if (Vector3.Distance(pos, lastPos) > 0.3f) { lastPos = pos; lastMove = now; }
-            if (now - lastLog > TimeSpan.FromSeconds(10))
-            {
-                lastLog = now;
-                Log.Debug($"travel: walking to the meeting point: {dTarget:0.0}y to go, {(partner != null ? $"{dPartner:0.0}y from the partner, " : "")}busy={busy}, still for {(now - lastMove).TotalSeconds:0}s");
-            }
-
-            var stuck = now - lastMove > TimeSpan.FromSeconds(5);
-            var timedOut = now - started > TimeSpan.FromSeconds(45);
-            if (!stuck && !timedOut) continue;
-            var inRange = partner != null && dPartner >= 0 && dPartner <= partnerRange;
-            if (inRange)
-            {
-                Log.Info($"travel: {(stuck ? "stuck" : "slow")} {dTarget:0.0}y from the meeting point but {dPartner:0.0}y from the partner (in trade range): counting as arrived");
-                break;
-            }
-
-            if (stuck && restarts < 2)
-            {
-                restarts++;
-                Log.Warn($"travel: stuck {dTarget:0.0}y from the meeting point for 5s; restarting the walk ({restarts}/2)");
-                await Fw.Run(Nav.Stop);
-                await Task.Delay(500, ct);
-                if (!await Fw.Run(() => Nav.MoveTo(target))) throw new InvalidOperationException("vnavmesh could not path");
-                lastMove = DateTime.UtcNow;
-                lastPos = pos;
-                continue;
-            }
-
-            await Fw.Run(Nav.Stop);
-            throw new TimeoutException($"reach meeting point ({dTarget:0.0}y short, {(partner != null ? $"{dPartner:0.0}y from the partner" : "no partner")})");
-        }
-
-        await Fw.Run(Nav.Stop);
-        Log.Debug($"travel: arrived, {await Fw.Run(() => Dist(target)):0.0}y from the point");
+        await WaitNavReady(ct);
+        await Nav.Walker.MoveToExactAsync(target, ct, partner, partnerRange);
     }
 
     private static readonly Random Rng = new();
