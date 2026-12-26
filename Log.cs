@@ -13,17 +13,18 @@ public static class Log
     /// <summary>When off, Debug lines are not recorded (Info/Warn/Error always are).</summary>
     public static bool DebugEnabled { get; set; } = true;
 
-    public static void Debug(string msg) { if (DebugEnabled) Write("DBG", msg, m => Plugin.Log.Debug("{Msg}", m)); }
-    public static void Info(string msg) => Write("INF", msg, m => Plugin.Log.Information("{Msg}", m));
-    public static void Warn(string msg) => Write("WRN", msg, m => Plugin.Log.Warning("{Msg}", m));
+    public static void Debug(string msg) { if (DebugEnabled) Write("DBG", msg, m => Plugin.Log.Debug(m)); }
+    public static void Info(string msg) => Write("INF", msg, m => Plugin.Log.Information(m));
+    public static void Warn(string msg) => Write("WRN", msg, m => Plugin.Log.Warning(m));
     public static void Error(string msg, Exception? ex = null)
     {
-        Write("ERR", ex == null ? msg : $"{msg}: {ex}", m => Plugin.Log.Error("{Msg}", m));
+        Write("ERR", ex == null ? msg : $"{msg}: {ex}", m => Plugin.Log.Error(m));
     }
 
     private static void Write(string level, string msg, Action<string> sink)
     {
-        sink($"[Tradesies] {msg}");
+        // Dalamud already tags the plugin name. Braces are escaped because the message is used as the template.
+        sink(msg.Replace("{", "{{").Replace("}", "}}"));
         var line = $"{DateTime.Now:HH:mm:ss.fff} {level} {msg}";
         lock (Gate)
         {

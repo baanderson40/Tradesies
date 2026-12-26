@@ -23,6 +23,9 @@ public static class Nav
     private static DateTime cachedAt = DateTime.MinValue;
     private static INavRoute? nudge;
 
+    /// <summary>Set while a walk is waiting for navigation to become ready (shown in the window).</summary>
+    public static volatile string? WaitText;
+
     public static void Init()
     {
         client = new MtrClient(Plugin.PluginInterface);

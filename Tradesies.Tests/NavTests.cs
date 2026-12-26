@@ -346,6 +346,36 @@ public class NavReadyWaitTests
     }
 
     [Fact]
+    public async Task LogsProgressAtInfoLevelAndTheFinalTime()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        var infos = new List<string>();
+        var reports = new List<string?>();
+        await NavReadyWait.WaitAsync(() =>
+        {
+            var secs = (clock.Now - start).TotalSeconds;
+            return Task.FromResult(secs >= 60 ? Ready : Building((float)(secs / 60)));
+        }, clock, new NavLog(infos.Add, _ => { }, _ => { }), CancellationToken.None, report: reports.Add);
+        Assert.Contains("waiting for it to be ready", infos[0]);
+        Assert.True(infos.Count >= 5, "progress lines expected");
+        Assert.Matches(@"navigation: building \d+%", infos[1]);
+        Assert.Matches(@"navigation: ready after 6\d?s", infos[^1]);
+        Assert.Contains(reports, r => r != null);
+        Assert.Null(reports[^1]); // cleared when the wait ends
+    }
+
+    [Fact]
+    public async Task ClearsTheReportedTextWhenItGivesUp()
+    {
+        var clock = new FakeClock();
+        string? last = "x";
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            NavReadyWait.WaitAsync(() => Task.FromResult(Building(0.1f)), clock, NavLog.None, CancellationToken.None, report: t => last = t));
+        Assert.Null(last);
+    }
+
+    [Fact]
     public async Task CancellationStopsTheWait()
     {
         var clock = new FakeClock();

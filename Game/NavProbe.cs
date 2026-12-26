@@ -45,7 +45,12 @@ public static class NavProbe
     {
         var status = await Fw.Run(Nav.Status);
         Log.Info($"navprobe: status {status.State} '{status.Text}'");
-        if (!status.Ready) return;
+        if (!status.Ready)
+        {
+            // A zone that was never built can take minutes: wait with progress logging, then run the probe.
+            await NavReadyWait.WaitAsync(() => Fw.Run(Nav.Status), new SystemClock(), new NavLog(Log.Info, Log.Debug, Log.Warn), CancellationToken.None, report: t => Nav.WaitText = t);
+            Log.Info("navprobe: navigation ready, starting the measurements");
+        }
         var nav = new Mtr.MtrNavigator(Nav.Client);
         var origin = await Fw.Run(() => Plugin.ObjectsLocalPlayer()!.Position);
         var a = origin + new Vector3(8, 0, 0);

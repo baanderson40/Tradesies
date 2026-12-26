@@ -235,7 +235,7 @@ public sealed class MainWindow : Window
         ImGui.GetWindowDrawList().AddCircleFilled(new Vector2(p.X + 5f * s, p.Y + lh * 0.5f), 4f * s, U32(color));
         ImGui.Dummy(new Vector2(14f * s, lh));
         ImGui.SameLine(0, 0);
-        ImGui.TextWrapped($"{config.Role}: {status}");
+        ImGui.TextWrapped(Nav.WaitText is { } wait ? $"{config.Role}: {status} - waiting for navigation: {wait}" : $"{config.Role}: {status}");
         if (openConfirm) { ImGui.OpenPopup("Confirm start"); openConfirm = false; }
         DrawConfirm();
     }
