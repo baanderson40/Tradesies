@@ -9,7 +9,7 @@ Pass bar for every case: no new WRN/ERR lines (log line `nav: route ... failed` 
 | # | Scenario | Pass if |
 |---|---|---|
 | R0 | `/tradesies navprobe` in an open area | Log shows busy flags during a walk, the result of stop then start, PathToArea end distance, snap count. Paste results into the migration doc (section 9.6). |
-| R1 | Cold login, then Start | Chip goes "building the mesh n%" then "ready". No exception while it builds. |
+| R1 | Cold login, then Start (or a zone never built before: a build can take 3+ minutes) | Chip goes "building the mesh n%" then "ready". The wait only gives up after 60 s with no progress or 10 min total. |
 | R2 | Move near the spot (tol 5) | `travel: arrived, distance` is 5 or less. Time similar to baseline. |
 | R3 | Move to a random meeting point | `arrived, x y from the point` is 0.7 or less. Walk about 1 s. |
 | R4 | Snapping, 20 picks | No `no walkable point found` warning. |

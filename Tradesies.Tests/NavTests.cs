@@ -280,3 +280,78 @@ public class NavTests
         Assert.Single(warns);
     }
 }
+
+public class NavReadyWaitTests
+{
+    private static NavStatus Building(float p) => new(NavState.Building, $"building {p:0%}", p);
+    private static readonly NavStatus Ready = new(NavState.Ready, "ready");
+
+    [Fact]
+    public async Task ReturnsAtOnceWhenReady()
+    {
+        var clock = new FakeClock();
+        await NavReadyWait.WaitAsync(() => Task.FromResult(Ready), clock, NavLog.None, CancellationToken.None);
+        Assert.Equal(0, clock.Ticks);
+    }
+
+    [Fact]
+    public async Task KeepsWaitingThroughALongBuildThatMakesProgress()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        // 4 minutes of building, progress moving every few seconds, then ready.
+        await NavReadyWait.WaitAsync(() =>
+        {
+            var secs = (clock.Now - start).TotalSeconds;
+            return Task.FromResult(secs >= 240 ? Ready : Building((float)(secs / 240)));
+        }, clock, NavLog.None, CancellationToken.None);
+        Assert.True((clock.Now - start).TotalSeconds >= 240);
+    }
+
+    [Fact]
+    public async Task GivesUpWhenTheBuildStalls()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        var warns = new List<string>();
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            NavReadyWait.WaitAsync(() => Task.FromResult(Building(0.5f)), clock, new NavLog(_ => { }, _ => { }, warns.Add), CancellationToken.None));
+        Assert.InRange((clock.Now - start).TotalSeconds, 60, 62);
+        Assert.Single(warns);
+    }
+
+    [Fact]
+    public async Task GivesUpAfterTheOverallCapEvenWithProgress()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            NavReadyWait.WaitAsync(() => Task.FromResult(Building((float)((clock.Now - start).TotalSeconds % 100) / 100f)), clock, NavLog.None, CancellationToken.None,
+                cap: TimeSpan.FromMinutes(3)));
+        Assert.InRange((clock.Now - start).TotalMinutes, 3, 3.1);
+    }
+
+    [Fact]
+    public async Task StatusChangeFromZoningToBuildingResetsTheStallTimer()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        await NavReadyWait.WaitAsync(() =>
+        {
+            var secs = (clock.Now - start).TotalSeconds;
+            if (secs < 50) return Task.FromResult(new NavStatus(NavState.NotReady, "zoning"));
+            if (secs < 100) return Task.FromResult(Building(0.1f));
+            return Task.FromResult(Ready);
+        }, clock, NavLog.None, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CancellationStopsTheWait()
+    {
+        var clock = new FakeClock();
+        using var cts = new CancellationTokenSource();
+        clock.OnTickCount = n => { if (n == 3) cts.Cancel(); };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            NavReadyWait.WaitAsync(() => Task.FromResult(Building(0.2f)), clock, NavLog.None, cts.Token));
+    }
+}

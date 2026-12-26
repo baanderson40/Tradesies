@@ -258,7 +258,8 @@ public static class Travel
 
     private static async Task WaitNavReady(CancellationToken ct)
     {
-        await Fw.WaitUntil(() => Nav.Available, TimeSpan.FromSeconds(60), "navigation ready", ct, 500, () => Nav.Status().Text);
+        // A zone whose mesh was never built can take minutes: wait while it makes progress, give up only when it stalls.
+        await NavReadyWait.WaitAsync(() => Fw.Run(Nav.Status), new SystemClock(), new NavLog(Log.Info, Log.Debug, Log.Warn), ct);
     }
 
     /// <summary>Snap a random pick to the navmesh; tries a few picks (wedge first, then the fallback), then uses the last raw one.</summary>
