@@ -22,3 +22,4 @@ Pass bar for every case: no new WRN/ERR lines (log line `nav: route ... failed` 
 | R11 | Full run: Give, PAR, Collect over 8 characters | Summary amounts match the 12/25 run. About 70 s per character. No skips. |
 | R12 | MappingTheRealm not loaded | Chip says not installed, Start logs a warning, walking waits 60 s then fails. |
 | R13 | vnavmesh installed but disabled | Zero `vnavmesh` calls in the log. Run identical. |
+| R14 | Alt that logs out in the inn room (Midgardsormr) | Log shows `login lock: ... set; waiting` then `cleared after Ns`, and the teleport starts on attempt 1 with no `teleport did not start` warning. |

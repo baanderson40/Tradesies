@@ -47,6 +47,28 @@ public static class Travel
         catch (Exception ex) { Log.Debug($"lifestream: Abort failed: {ex.Message}"); }
     }
 
+    /// <summary>
+    /// Flags that block commands during the animation after login (the inn-room wake-up): OccupiedInCutSceneEvent (35) and flag 22,
+    /// which Dalamud has no name for. Deliberately not part of <see cref="Ready"/>, so an unknown flag can never stall other waits.
+    /// </summary>
+    private static IReadOnlyList<string> LoginLockFlags()
+    {
+        var set = new List<string>();
+        if (Plugin.Condition[ConditionFlag.OccupiedInCutSceneEvent]) set.Add("OccupiedInCutSceneEvent(35)");
+        if (Plugin.Condition[(ConditionFlag)22]) set.Add("Unknown22");
+        return set;
+    }
+
+    /// <summary>Numbers (and names, where Dalamud has them) of every condition flag that is set, for diagnostics.</summary>
+    public static string SetFlags()
+    {
+        var set = new List<string>();
+        for (var i = 0; i < 100; i++)
+            if (Plugin.Condition[(ConditionFlag)i])
+                set.Add(Enum.IsDefined((ConditionFlag)i) ? $"{(ConditionFlag)i}({i})" : $"Unknown{i}");
+        return set.Count == 0 ? "none" : string.Join(", ", set);
+    }
+
     /// <summary>One-line state dump for progress/diagnostic logging (framework thread).</summary>
     public static string Describe() =>
         $"loggedIn={LoggedIn()} name={CurrentName()} world={CurrentWorld()} territory={Territory()} ready={Ready()} lifestreamBusy={LifestreamBusy()} arBusy={ArBusy()}";
@@ -113,6 +135,14 @@ public static class Travel
         }, TimeSpan.FromSeconds(90), $"settle ({what})", ct, 300, Describe);
     }
 
+    /// <summary>Wait for the post-login animation lock (the inn wake-up) to end before sending commands. Bounded, never throws on timeout.</summary>
+    private static async Task WaitLoginLock(CancellationToken ct)
+    {
+        var flags = await Fw.Run(SetFlags);
+        Log.Debug($"travel: condition flags after login: {flags}");
+        await LoginLockWait.WaitAsync(() => Fw.Run(LoginLockFlags), new SystemClock(), new NavLog(Log.Info, Log.Debug, Log.Warn), ct);
+    }
+
     /// <summary>
     /// Log into (name, homeWorld). Only the relog is requested here; the world visit is done afterwards,
     /// once the new character has settled, so Lifestream's travel does not collide with login-time tasks.
@@ -129,6 +159,7 @@ public static class Travel
         await WaitLifestreamIdle($"relog as {name}", TimeSpan.FromMinutes(4), TimeSpan.FromSeconds(120), ct);
         await Fw.WaitUntil(() => Ready() && CurrentName() == name, TimeSpan.FromSeconds(90), $"logged in as {name}", ct, 300, Describe);
         await WaitSettled($"after login as {name}", 4000, ct);
+        await WaitLoginLock(ct);
         Log.Info($"travel: now {await Fw.Run(Describe)}");
     }
 
@@ -231,7 +262,7 @@ public static class Travel
                 catch (TimeoutException)
                 {
                     started = false;
-                    Log.Warn($"travel: teleport did not start in time ({await Fw.Run(Describe)}); retrying");
+                    Log.Warn($"travel: teleport did not start in time ({await Fw.Run(Describe)}; flags {await Fw.Run(SetFlags)}); retrying");
                 }
 
                 if (!started) continue;

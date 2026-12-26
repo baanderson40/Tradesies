@@ -281,6 +281,55 @@ public class NavTests
     }
 }
 
+public class LoginLockWaitTests
+{
+    private static readonly IReadOnlyList<string> Locked = ["OccupiedInCutSceneEvent(35)", "Unknown22"];
+    private static readonly IReadOnlyList<string> Free = [];
+
+    [Fact]
+    public async Task NotLockedReturnsAtOnceWithoutWaiting()
+    {
+        var clock = new FakeClock();
+        Assert.True(await LoginLockWait.WaitAsync(() => Task.FromResult(Free), clock, NavLog.None, CancellationToken.None));
+        Assert.Equal(0, clock.Ticks);
+    }
+
+    [Fact]
+    public async Task WaitsUntilTheAnimationEnds()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        var infos = new List<string>();
+        var ok = await LoginLockWait.WaitAsync(() => Task.FromResult((clock.Now - start).TotalSeconds >= 14 ? Free : Locked),
+            clock, new NavLog(infos.Add, _ => { }, _ => { }), CancellationToken.None);
+        Assert.True(ok);
+        Assert.InRange((clock.Now - start).TotalSeconds, 14, 14.5);
+        Assert.Contains(infos, i => i.Contains("OccupiedInCutSceneEvent(35)") && i.Contains("Unknown22"));
+        Assert.Contains(infos, i => i.Contains("cleared after"));
+    }
+
+    [Fact]
+    public async Task GivesUpAtTheCapWithoutThrowing()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        var warns = new List<string>();
+        var ok = await LoginLockWait.WaitAsync(() => Task.FromResult(Locked), clock, new NavLog(_ => { }, _ => { }, warns.Add), CancellationToken.None);
+        Assert.False(ok);
+        Assert.InRange((clock.Now - start).TotalSeconds, 60, 60.5);
+        Assert.Single(warns);
+    }
+
+    [Fact]
+    public async Task CancellationStopsTheWait()
+    {
+        var clock = new FakeClock();
+        using var cts = new CancellationTokenSource();
+        clock.OnTickCount = n => { if (n == 4) cts.Cancel(); };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => LoginLockWait.WaitAsync(() => Task.FromResult(Locked), clock, NavLog.None, cts.Token));
+    }
+}
+
 public class NavReadyWaitTests
 {
     private static NavStatus Building(float p) => new(NavState.Building, $"building {p:0%}", p);
