@@ -1,0 +1,20 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.0.0.1</Version>
+    <Description>Boss/alt trading between characters (items and gil).</Description>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- The test project has its own build; keep it out of the plugin compile. -->
+  <ItemGroup>
+    <Compile Remove="Tradesies.Tests\**" />
+    <None Remove="Tradesies.Tests\**" />
+    <EmbeddedResource Remove="Tradesies.Tests\**" />
+  </ItemGroup>
+
+  <!-- Dalamud shows images/icon.png for installed plugins. -->
+  <ItemGroup>
+    <Content Include="images\icon.png" Link="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
