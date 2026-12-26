@@ -6,18 +6,27 @@ namespace Tradesies.Logic;
 
 public static class NavReadyWait
 {
+    /// <summary>Longest wait without any change while the plugin is not building (not installed, zoning).</summary>
     public static readonly TimeSpan Stall = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Longest wait without any change while a mesh is building. The build reports several phases and can sit at 0% for a
+    /// minute or more (one was seen at 49 s), so this is much longer than <see cref="Stall"/>.
+    /// </summary>
+    public static readonly TimeSpan BuildStall = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan Cap = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Wait until navigation is ready. A mesh build for a zone that was never built can take minutes, so the wait only gives up
-    /// when the status stops changing (no new state, no progress) for <paramref name="stall"/>, or after <paramref name="cap"/> in total.
+    /// when the status stops changing (no new state, no progress) for <paramref name="stall"/> (<paramref name="buildStall"/> while building),
+    /// or after <paramref name="cap"/> in total.
     /// </summary>
     public static async Task WaitAsync(Func<Task<NavStatus>> status, IClock clock, NavLog log, CancellationToken ct,
-        TimeSpan? stall = null, TimeSpan? cap = null, Action<string?>? report = null)
+        TimeSpan? stall = null, TimeSpan? cap = null, Action<string?>? report = null, TimeSpan? buildStall = null)
     {
         var stallLimit = stall ?? Stall;
         var capLimit = cap ?? Cap;
+        var buildLimit = buildStall ?? BuildStall;
         var start = clock.UtcNow;
         var lastChange = start;
         var lastLog = start;
@@ -44,7 +53,7 @@ public static class NavReadyWait
                 if (first || key != last) { last = key; lastChange = now; }
                 if (first)
                 {
-                    log.Info($"navigation: waiting for it to be ready ({s.Text}); gives up after {stallLimit.TotalSeconds:0}s without progress or {capLimit.TotalMinutes:0} min in total");
+                    log.Info($"navigation: waiting for it to be ready ({s.Text}); gives up after {stallLimit.TotalSeconds:0}s without progress ({buildLimit.TotalMinutes:0} min while building) or {capLimit.TotalMinutes:0} min in total");
                     first = false;
                     lastLog = now;
                     lastLoggedPercent = percent;
@@ -60,9 +69,10 @@ public static class NavReadyWait
 
                 report?.Invoke($"{s.Text} ({(now - start).TotalSeconds:0}s)");
 
-                if (now - lastChange > stallLimit)
+                var limit = s.State == NavState.Building ? buildLimit : stallLimit;
+                if (now - lastChange > limit)
                 {
-                    log.Warn($"wait TIMEOUT: navigation ready, no progress for {stallLimit.TotalSeconds:0}s ({s.Text})");
+                    log.Warn($"wait TIMEOUT: navigation ready, no progress for {limit.TotalSeconds:0}s ({s.Text})");
                     throw new TimeoutException($"navigation ready ({s.Text})");
                 }
 

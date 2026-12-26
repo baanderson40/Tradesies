@@ -309,14 +309,39 @@ public class NavReadyWaitTests
     }
 
     [Fact]
-    public async Task GivesUpWhenTheBuildStalls()
+    public async Task GivesUpWhenNothingIsBuildingAndNothingChanges()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        var warns = new List<string>();
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            NavReadyWait.WaitAsync(() => Task.FromResult(new NavStatus(NavState.NotReady, "zoning")), clock, new NavLog(_ => { }, _ => { }, warns.Add), CancellationToken.None));
+        Assert.InRange((clock.Now - start).TotalSeconds, 60, 62);
+        Assert.Single(warns);
+    }
+
+    [Fact]
+    public async Task ABuildSittingAtZeroForTwoMinutesIsNotAStall()
+    {
+        var clock = new FakeClock();
+        var start = clock.Now;
+        await NavReadyWait.WaitAsync(() =>
+        {
+            var secs = (clock.Now - start).TotalSeconds;
+            return Task.FromResult(secs >= 120 ? Ready : Building(0f));
+        }, clock, NavLog.None, CancellationToken.None);
+        Assert.True((clock.Now - start).TotalSeconds >= 120);
+    }
+
+    [Fact]
+    public async Task ABuildStuckForOverThreeMinutesGivesUp()
     {
         var clock = new FakeClock();
         var start = clock.Now;
         var warns = new List<string>();
         await Assert.ThrowsAsync<TimeoutException>(() =>
             NavReadyWait.WaitAsync(() => Task.FromResult(Building(0.5f)), clock, new NavLog(_ => { }, _ => { }, warns.Add), CancellationToken.None));
-        Assert.InRange((clock.Now - start).TotalSeconds, 60, 62);
+        Assert.InRange((clock.Now - start).TotalSeconds, 180, 182);
         Assert.Single(warns);
     }
 
@@ -371,7 +396,8 @@ public class NavReadyWaitTests
         var clock = new FakeClock();
         string? last = "x";
         await Assert.ThrowsAsync<TimeoutException>(() =>
-            NavReadyWait.WaitAsync(() => Task.FromResult(Building(0.1f)), clock, NavLog.None, CancellationToken.None, report: t => last = t));
+            NavReadyWait.WaitAsync(() => Task.FromResult(Building(0.1f)), clock, NavLog.None, CancellationToken.None, report: t => last = t,
+                buildStall: TimeSpan.FromSeconds(30)));
         Assert.Null(last);
     }
 
