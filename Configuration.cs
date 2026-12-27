@@ -47,9 +47,6 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Who travels: alts visit the mule's world, or the mule visits each alt's world.</summary>
     public MeetingMode Mode = MeetingMode.MuleVisitsAlts;
 
-    /// <summary>Alt: after finishing a character, send it back to its home world before logging out.</summary>
-    public bool ReturnHome = true;
-
     /// <summary>Legacy single plan (before plans/stages); migrated into <see cref="Plans"/> on load.</summary>
     public List<PlanEntry> Entries = [];
 

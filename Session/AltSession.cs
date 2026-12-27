@@ -95,7 +95,7 @@ public sealed class AltSession(Configuration cfg, Characters characters, Session
                     try
                     {
                         await Prepare(c, setup, rv, pos, ct);
-                        returnNeeded = setup.Mode == MeetingMode.AltsVisitMule && cfg.ReturnHome;
+                        returnNeeded = setup.Mode == MeetingMode.AltsVisitMule; // always go back to the home world after trading
                         var caps = await Fw.Run(Inventory.Crystals);
                         var myGil = await Fw.Run(Inventory.Gil);
                         if (!peer.Connected) peer = await Reconnect(ct);

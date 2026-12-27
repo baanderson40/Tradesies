@@ -623,17 +623,6 @@ public sealed class MainWindow : Window
 
         EndGate();
 
-        Gate(!IsMule && (Rec?.Mode ?? config.Mode) == MeetingMode.AltsVisitMule, "Only used on the alt client, and only when the meeting mode is 'Alts visit the mule'.");
-        var rh = config.ReturnHome;
-        if (Toggle("returnhome", "Return alts to their home world after trading", ref rh,
-                "Alt client, 'Alts visit the mule' mode only: after each character finishes, send it back to its home world before logging out. Turn off to save time (each return takes 15-60 seconds).", "Alt"))
-        {
-            config.ReturnHome = rh;
-            changed = true;
-        }
-
-        EndGate();
-
         Gate(!IsMule, AltNote);
         var confirm = config.ConfirmStart;
         if (Toggle("confirm", "Confirm plans before starting", ref confirm,
