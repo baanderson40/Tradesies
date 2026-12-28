@@ -69,6 +69,21 @@ public sealed class RoundRunner(Peer peer, string partnerName, ulong partnerCid,
         Log.Info($"round: trade window open with {partnerName} after {(DateTime.UtcNow - start).TotalSeconds:0.0}s");
     }
 
+    /// <summary>
+    /// Press Trade. If the trade window is already gone (the trade finished or was cancelled before this step got to run),
+    /// there is nothing to press: report done and let the inventory check decide what happened, instead of waiting for a button that never comes.
+    /// </summary>
+    private static bool LockInUnlessClosed()
+    {
+        if (!TradeUi.TradeOpen)
+        {
+            Log.Info("round: the trade window closed before lock-in; checking what changed in the bags");
+            return true;
+        }
+
+        return TradeUi.LockIn();
+    }
+
     private static async Task WaitComplete(string partnerName, CancellationToken ct)
     {
         await Fw.WaitUntil(() =>
@@ -115,7 +130,7 @@ public sealed class RoundRunner(Peer peer, string partnerName, ulong partnerCid,
             if (filled != round.Items.Count) throw new InvalidOperationException($"trade window holds {filled} items, expected {round.Items.Count}");
 
             peer.Send(new Message { Type = MsgType.Offered, ItemCount = round.Items.Count, Gil = round.Gil });
-            await Fw.Retry(TradeUi.LockIn, TimeSpan.FromSeconds(20), "lock in", ct);
+            await Fw.Retry(LockInUnlessClosed, TimeSpan.FromSeconds(20), "lock in", ct);
             await WaitComplete(partnerName, ct);
         }
         catch
@@ -151,7 +166,7 @@ public sealed class RoundRunner(Peer peer, string partnerName, ulong partnerCid,
             var offered = await peer.Expect(MsgTimeout, ct, MsgType.Offered);
             Log.Debug($"round: partner offers {offered.ItemCount} items + {offered.Gil} gil; local={await Fw.Run(TradeUi.Local)} remote={await Fw.Run(TradeUi.Remote)}");
             await Fw.Delay(1000, ct); // let the offer render
-            await Fw.Retry(TradeUi.LockIn, TimeSpan.FromSeconds(20), "lock in", ct);
+            await Fw.Retry(LockInUnlessClosed, TimeSpan.FromSeconds(20), "lock in", ct);
             await WaitComplete(partnerName, ct);
         }
         catch

@@ -294,7 +294,9 @@ public sealed class AltSession(Configuration cfg, Characters characters, Session
                 }
 
                 stats.Add(myName, got, gotGil, Flow.Received);
-                await peer.Expect(MsgTimeout, ct, MsgType.RoundResult);
+                var result = await peer.Expect(MsgTimeout, ct, MsgType.RoundResult);
+                if (RoundCheck.Mismatch(got, gotGil, RoundRunner.FromEntries(result.SentItems), result.SentGil, k => Inventory.ItemName(k.Id)) is { } diff)
+                    Log.Warn($"alt: received amounts differ from the mule's report: {diff}");
                 // Tell the mule this round is fully counted, so it does not open the next trade window too early.
                 peer.Send(new Message { Type = MsgType.RoundAck, Round = msg.Round });
             }

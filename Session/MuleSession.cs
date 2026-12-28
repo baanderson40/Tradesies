@@ -345,8 +345,8 @@ public sealed class MuleSession(Configuration cfg, SessionStats stats, Action<st
             Log.Info($"mule: alt reports sent {result.SentItems.Count} stacks, {result.SentGil} gil, more={result.More}");
             if (got.Count == 0 && gotGil == 0) throw new InvalidOperationException("trade completed but nothing arrived");
             var reported = RoundRunner.FromEntries(result.SentItems);
-            if (reported.Count != got.Count || result.SentGil != gotGil)
-                Log.Warn($"mule: received amounts differ from alt report (got {got.Count} item types/{gotGil} gil)");
+            if (RoundCheck.Mismatch(got, gotGil, reported, result.SentGil, k => Inventory.ItemName(k.Id)) is { } diff)
+                Log.Warn($"mule: received amounts differ from the alt's report: {diff}");
             stats.Add(who, got, gotGil, Flow.Gave);
             if (!result.More) break;
         }
