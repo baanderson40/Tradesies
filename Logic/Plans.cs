@@ -161,3 +161,19 @@ public static class CrystalGroups
         return result;
     }
 }
+
+/// <summary>Finding a saved preset by the name typed or picked in the Save popup.</summary>
+public static class PresetLookup
+{
+    /// <summary>The preset with this name (ignoring case and surrounding spaces), or null.</summary>
+    public static PlanPreset? Find(IEnumerable<PlanPreset> presets, string? name)
+    {
+        var n = (name ?? "").Trim();
+        if (n.Length == 0) return null;
+        return presets.FirstOrDefault(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Presets in the order the Save and Load lists show them.</summary>
+    public static List<PlanPreset> Sorted(IEnumerable<PlanPreset> presets) =>
+        presets.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+}

@@ -1203,7 +1203,7 @@ public sealed class MainWindow : Window
         var running = session.Running;
         if (loadedPrint.Length == 0) loadedPrint = Plan.Fingerprint(config.Plans);
         ImGui.BeginDisabled(running);
-        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Save, "Save")) { if (presetName.Length == 0) presetName = loadedPreset ?? ""; ImGui.OpenPopup("Save preset"); }
+        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Save, "Save")) { if (loadedPreset != null) presetName = loadedPreset; ImGui.OpenPopup("Save preset"); }
         Tip(running ? "Not while a run is active." : "Save the current plans as a named preset you can load again later.");
         ImGui.SameLine();
         if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.FolderOpen, "Load")) ImGui.OpenPopup("Load preset");
@@ -1222,20 +1222,44 @@ public sealed class MainWindow : Window
         // save
         if (ImGui.BeginPopup("Save preset"))
         {
+            var width = 300f * ImGuiHelpers.GlobalScale;
+            var picked = PresetLookup.Find(config.Presets, presetName);
+
+            // pick an earlier preset to save over (fills the name below), or choose "New preset" to type a fresh name
+            ImGui.TextUnformatted("Save over");
+            ImGui.BeginDisabled(config.Presets.Count == 0);
+            ImGui.SetNextItemWidth(width);
+            PushComboRound();
+            if (ImGui.BeginCombo("##saveover", picked != null ? $"{picked.Name}  ({picked.Plans.Count} plans)" : "New preset"))
+            {
+                if (ImGui.Selectable("New preset", picked == null)) presetName = "";
+                foreach (var pr in PresetLookup.Sorted(config.Presets))
+                    if (ImGui.Selectable($"{pr.Name}  ({pr.Plans.Count} plans, {pr.SavedAt:g})##so{pr.Name}", picked == pr)) presetName = pr.Name;
+                ImGui.EndCombo();
+            }
+
+            PopComboRound();
+            ImGui.EndDisabled();
+            Tip(config.Presets.Count == 0
+                ? "No saved presets yet. Type a name below to make the first one."
+                : "Pick a saved preset to replace it with the current plans, or 'New preset' to save under a new name.");
+
             ImGui.TextUnformatted("Preset name");
-            ImGui.SetNextItemWidth(220f * ImGuiHelpers.GlobalScale);
+            ImGui.SetNextItemWidth(width);
             var enter = ImGui.InputText("##presetname", ref presetName, 40, ImGuiInputTextFlags.EnterReturnsTrue);
+            Tip("The name the plans are saved under. Typing the name of a saved preset replaces it.");
             var name = presetName.Trim();
-            var exists = config.Presets.Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (exists) ImGui.TextColored(Warn, "A preset with this name exists and will be replaced.");
+            var existing = PresetLookup.Find(config.Presets, name);
+            if (existing != null)
+                ImGui.TextColored(Warn, $"Replaces '{existing.Name}' (saved {existing.SavedAt:g}, {existing.Plans.Count} plans) with the current {config.Plans.Count} plans.");
             ImGui.BeginDisabled(name.Length == 0);
             if (ImGui.Button("Save") || (enter && name.Length > 0))
             {
                 config.Presets.RemoveAll(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-                config.Presets.Add(new PlanPreset { Name = name, Plans = config.Plans.Select(x => x.Clone()).ToList() });
-                loadedPreset = name;
+                config.Presets.Add(new PlanPreset { Name = existing?.Name ?? name, Plans = config.Plans.Select(x => x.Clone()).ToList() });
+                loadedPreset = existing?.Name ?? name;
                 loadedPrint = Plan.Fingerprint(config.Plans);
-                Log.Info($"Saved preset '{name}' ({config.Plans.Count} plans)");
+                Log.Info($"Saved preset '{existing?.Name ?? name}' ({config.Plans.Count} plans)");
                 changed = true;
                 ImGui.CloseCurrentPopup();
             }
@@ -1249,7 +1273,7 @@ public sealed class MainWindow : Window
         if (ImGui.BeginPopup("Load preset"))
         {
             if (config.Presets.Count == 0) ImGui.TextColored(theme.Dim, "No saved presets yet. Use Save first.");
-            foreach (var pr in config.Presets.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var pr in PresetLookup.Sorted(config.Presets))
             {
                 if (ImGui.Selectable($"{pr.Name}  ({pr.Plans.Count} plans, {pr.SavedAt:g})##pre{pr.Name}", false, ImGuiSelectableFlags.DontClosePopups, new Vector2(300f * ImGuiHelpers.GlobalScale, 0)))
                 {
