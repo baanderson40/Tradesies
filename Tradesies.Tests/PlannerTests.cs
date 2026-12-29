@@ -376,3 +376,68 @@ public class PassSimulationTests
         Assert.Equal(2, sim.Tracker.Count);               // A and C were left short, but the pass limit stopped revisits
     }
 }
+
+public class SummaryTests
+{
+    private static ItemKey K(uint id, bool hq = false) => new(id, hq);
+
+    [Theory]
+    [InlineData(0u, "0")]
+    [InlineData(950u, "950")]
+    [InlineData(9_999u, "9,999")]
+    [InlineData(12_500u, "12.5k")]
+    [InlineData(173_720u, "173.7k")]
+    [InlineData(1_000_000u, "1M")]
+    [InlineData(2_401_322u, "2.4M")]
+    public void Compact_ShortensLargeNumbers(uint v, string expected) => Assert.Equal(expected, SummaryText.Compact(v));
+
+    [Fact]
+    public void Brief_CountsItemTypesAndGil()
+    {
+        var a = new SummaryAmounts([new(K(1), 4), new(K(2), 9)], 2_401_322);
+        Assert.Equal("2 items, 2.4M gil", SummaryText.Brief(a));
+        Assert.Equal("1 item", SummaryText.Brief(new SummaryAmounts([new(K(1), 4)], 0)));
+        Assert.Equal("nothing", SummaryText.Brief(SummaryAmounts.Empty));
+    }
+
+    [Fact]
+    public void SplitLabel_SeparatesTheWorld()
+    {
+        Assert.Equal(("Syn Vanos'", "Gilgamesh"), SummaryText.SplitLabel("Syn Vanos' (Gilgamesh)"));
+        Assert.Equal(("(mule)", ""), SummaryText.SplitLabel("(mule)"));
+        Assert.Equal(("Plain", ""), SummaryText.SplitLabel("Plain"));
+    }
+
+    [Fact]
+    public void Titler_ShowsOnlyTheWorldWhenAllShareAName()
+    {
+        var t = SummaryText.Titler(["Syn Vanos' (Gilgamesh)", "Syn Vanos' (Cactuar)"]);
+        Assert.Equal("Gilgamesh", t("Syn Vanos' (Gilgamesh)"));
+        var t2 = SummaryText.Titler(["Alice (Gilgamesh)", "Bob (Cactuar)"]);
+        Assert.Equal("Alice (Gilgamesh)", t2("Alice (Gilgamesh)"));
+        var t3 = SummaryText.Titler(["Solo (Gilgamesh)"]);
+        Assert.Equal("Solo (Gilgamesh)", t3("Solo (Gilgamesh)"));
+    }
+
+    [Fact]
+    public void Snapshot_SplitsGaveAndReceivedAndTotals()
+    {
+        var st = new SessionStats();
+        st.Add("Syn (W1)", new Dictionary<ItemKey, uint> { [K(5)] = 10 }, 100, Flow.Gave);
+        st.Add("Syn (W1)", new Dictionary<ItemKey, uint> { [K(6)] = 3 }, 7, Flow.Received);
+        st.Add("Syn (W2)", new Dictionary<ItemKey, uint>(), 5, Flow.Received);
+        st.Skip("Syn (W3)", "lock in");
+        st.Note("(mule)", "could not return");
+        var d = st.Snapshot();
+        Assert.Equal(2, d.Traded);
+        Assert.Equal(["W1", "W2"], d.Rows.Select(r => r.Title).ToArray());
+        Assert.Equal("Syn (W1)", d.Rows[0].Label);
+        Assert.Equal(100u, d.Rows[0].Gave.Gil);
+        Assert.Single(d.Rows[0].Received.Items);
+        Assert.False(d.Rows[1].Gave.Any);
+        Assert.Equal(12u, d.TotalReceived.Gil);
+        Assert.Equal("W3", d.Skipped[0].Title);
+        Assert.Equal("(mule)", d.Notes[0].Title);
+        Assert.Equal("lock in", d.Skipped[0].Text);
+    }
+}

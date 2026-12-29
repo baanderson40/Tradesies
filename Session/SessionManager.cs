@@ -14,6 +14,9 @@ public sealed class SessionManager(Configuration cfg, Characters characters, Act
 
     public string Status { get; private set; } = "Idle";
     public string Summary { get; private set; } = "";
+
+    /// <summary>The same summary as data, for drawing it as a list.</summary>
+    public SummaryData? SummaryData { get; private set; }
     public RunProgress Progress { get; } = new();
 
     /// <summary>Tallies of the current (or last) run, for live totals.</summary>
@@ -34,6 +37,7 @@ public sealed class SessionManager(Configuration cfg, Characters characters, Act
         Stats = stats;
         Progress.Reset();
         Summary = "";
+        SummaryData = null;
         task = Task.Run(async () =>
         {
             bool? previousSuppressed = null;
@@ -62,6 +66,7 @@ public sealed class SessionManager(Configuration cfg, Characters characters, Act
                 }
 
                 Summary = stats.Summarize(Inventory.ItemName);
+                SummaryData = stats.Snapshot();
                 foreach (var line in Summary.Split('\n')) Log.Info($"summary: {line.TrimEnd()}");
             }
         });

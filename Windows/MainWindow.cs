@@ -404,7 +404,81 @@ public sealed class MainWindow : Window
 
         // last run summary
         if (!running && session.Summary.Length > 0 && ImGui.CollapsingHeader("Last run summary"))
-            ImGui.TextWrapped(session.Summary);
+            DrawSummary();
+    }
+
+    // ---------------------------------------------------------------- last run summary
+
+    private static List<ItemChip> SummaryChips(SummaryAmounts a)
+    {
+        var chips = a.Items.Select(kv => new ItemChip(kv.Key.Id, kv.Key.Hq, $"{Inventory.ItemName(kv.Key.Id)}{(kv.Key.Hq ? " HQ" : "")} x{kv.Value:N0}")).ToList();
+        if (a.Gil > 0) chips.Add(new ItemChip(1, false, $"{a.Gil:N0} gil"));
+        return chips;
+    }
+
+    /// <summary>A label on the left and the item chips flowing to its right.</summary>
+    private void ChipsBlock(string label, Vector4 color, SummaryAmounts amounts)
+    {
+        var s = ImGuiHelpers.GlobalScale;
+        var labelW = 74f * s;
+        var width = Math.Max(60f * s, ImGui.GetContentRegionAvail().X - labelW);
+        var p = ImGui.GetCursorScreenPos();
+        var dl = ImGui.GetWindowDrawList();
+        var chips = SummaryChips(amounts);
+        var h = amounts.Any ? FlowChips(dl, p + new Vector2(labelW, 0), width, chips, true, theme.Text) : ImGui.GetTextLineHeight();
+        dl.AddText(p, U32(color), label);
+        if (!amounts.Any) dl.AddText(p + new Vector2(labelW, 0), U32(theme.Dim), "nothing");
+        ImGui.Dummy(new Vector2(1, Math.Max(h, ImGui.GetTextLineHeight()) + 2f * s));
+    }
+
+    private void SummaryBody(SummaryRow row)
+    {
+        if (row.Gave.Any || !row.Received.Any) ChipsBlock("Gave", theme.Gold, row.Gave);
+        if (row.Received.Any || !row.Gave.Any) ChipsBlock("Received", theme.Good, row.Received);
+    }
+
+    /// <summary>The last run as a list: totals up top, one collapsed row per character (click to open), skips at the bottom.</summary>
+    private void DrawSummary()
+    {
+        var data = session.SummaryData;
+        if (data == null) { ImGui.TextWrapped(session.Summary); return; }
+
+        var s = ImGuiHelpers.GlobalScale;
+        var head = $"{data.Traded} character{(data.Traded == 1 ? "" : "s")} traded" + (data.Skipped.Count > 0 ? $", {data.Skipped.Count} skipped" : "");
+        ImGui.TextUnformatted(head);
+        ImGui.SameLine();
+        ImGui.TextColored(theme.Dim, $"  gave {SummaryText.Brief(data.TotalGave)}  |  received {SummaryText.Brief(data.TotalReceived)}");
+        ImGui.SameLine(Math.Max(0, ImGui.GetContentRegionMax().X - 24f * s));
+        if (ImGuiComponents.IconButton("sumcopy", FontAwesomeIcon.Copy)) ImGui.SetClipboardText(session.Summary);
+        Tip("Copy the full summary as text.");
+        ImGui.Separator();
+
+        for (var i = 0; i < data.Rows.Count; i++)
+        {
+            var row = data.Rows[i];
+            var open = ImGui.TreeNodeEx($"{row.Title}###sumrow{i}", ImGuiTreeNodeFlags.SpanAvailWidth);
+            if (!open)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(theme.Dim, $"gave {SummaryText.Brief(row.Gave)}  |  received {SummaryText.Brief(row.Received)}");
+            }
+
+            Tip($"{row.Label}. Click to show what moved.");
+            if (!open) continue;
+            ImGui.Indent(14f * s);
+            SummaryBody(row);
+            ImGui.Unindent(14f * s);
+            ImGui.TreePop();
+        }
+
+        ImGui.Separator();
+        ImGui.TextColored(theme.Gold, "Total");
+        ImGui.Indent(14f * s);
+        SummaryBody(new SummaryRow("Total", "Total", data.TotalGave, data.TotalReceived));
+        ImGui.Unindent(14f * s);
+
+        foreach (var sk in data.Skipped) Wrapped($"Skipped {sk.Title}: {sk.Text}", Warn);
+        foreach (var n in data.Notes) Wrapped($"Note {n.Title}: {n.Text}", Warn);
     }
 
     private void DrawConfirm()
