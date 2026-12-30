@@ -1,16 +1,75 @@
 # Tradesies
 
-Dalamud plugin (`/tradesies`) for trading items and gil between a mule character and alt characters. See the plan in `~/.opencode/plan/trade-plugin.md`.
+<img src="images/icon.png" alt="Tradesies icon" width="96" align="right">
+
+Trade items and gil between your characters.
+
+## Features
+
+- Two game clients on one PC: a **mule** client stays on one character, an **alt** client logs through your other characters and trades with the mule.
+- Plans in three modes:
+  - **PAR**: keep each character at a set amount, both ways.
+  - **Give**: characters hand items and gil to the mule, with an optional cap.
+  - **Collect**: the mule hands items and gil out, with an optional cap.
+- Gil, any tradable item (NQ or HQ), and crystal group rows (all shards, crystals or clusters at once).
+- Plans run in order, can be saved and loaded as presets, and keep a number of bag slots free.
+- Meeting modes: the alts travel to the mule's world, or the mule travels to the alts' worlds. Characters return home afterwards.
+- Dry run that walks through everything and logs what would be traded without opening a trade.
+- Last-run summary per character, with what was given and received.
+
+## Installation
+
+1. In game, open `/xlsettings` → **Experimental**.
+2. Under **Custom Plugin Repositories**, add:
+   `https://raw.githubusercontent.com/baanderson40/dalamud_plugins/main/repo.json`
+3. Save, then install **Tradesies** from `/xlplugins`.
+
+Install it on both game clients.
 
 ## Requirements
 
-Both game clients need these plugins:
+Both game clients need:
 
-- **MappingTheRealm** (walking and navmesh snapping, native IPC; vnavmesh is not used)
-- **Lifestream** (relog and world hops)
-- **AutoRetainer** (character list)
-- **Telepo** is the game's own teleport, no plugin needed.
+- **AutoRetainer**: the character list.
+- **Lifestream**: relogs and world travel.
+- **MappingTheRealm**: walking to the meeting spot (native IPC; vnavmesh is not used).
 
-`/tradesies navprobe` logs MappingTheRealm behavior (busy flags, stop then start, area arrival, snapping) for debugging.
+## Usage
 
-In-game regression checks for the navigation: `docs/NAV_REGRESSION.md`.
+| Command | Description |
+|---|---|
+| `/tradesies` | Open the main window. |
+| `/tradesies start` | Start a run in the current role. |
+| `/tradesies stop` | Stop the current run. |
+| `/tradesies navprobe` | Log MappingTheRealm behaviour (busy flags, stop and start, arrival, snapping) for debugging. |
+
+1. On the mule client, set **Role** to Mule and press **Start**. It waits for the alt client.
+2. On the alt client, set **Role** to Alt, create plans on the **Plans** tab, and press **Start**.
+
+## Configuration
+
+The alt client owns the settings and sends them to the mule when a run starts; on the mule they are shown read-only.
+
+- **Meeting**: rendezvous city, meeting mode, meeting spot tolerance and trade distance.
+- **Run options**: max passes for PAR plans, bag slots kept free, dry run, confirm before start.
+- **This client**: local port shared by both clients (default works for most setups), and whether to pause AutoRetainer during a run.
+- **Appearance**: Teal, Ivory or Dalamud theme.
+
+In-game navigation checks are listed in [docs/NAV_REGRESSION.md](docs/NAV_REGRESSION.md).
+
+## Building from source
+
+See the [build guide](https://github.com/baanderson40/dalamud_plugins/blob/main/BUILDING.md).
+
+```powershell
+dotnet build .\Tradesies\Tradesies.csproj -c Release -p:Platform=x64
+dotnet test .\Tradesies.Tests\Tradesies.Tests.csproj -c Release
+```
+
+## Support
+
+Report issues on [GitHub Issues](https://github.com/baanderson40/Tradesies/issues).
+
+## License
+
+AGPL-3.0-or-later. See [LICENSE.md](LICENSE.md).

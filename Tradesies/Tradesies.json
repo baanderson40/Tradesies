@@ -1,0 +1,18 @@
+{
+  "Author": "baanderson40",
+  "Name": "Tradesies",
+  "InternalName": "Tradesies",
+  "Punchline": "Trade items and gil between your characters.",
+  "Description": "A mule character collects items and gil from your alts, hands them out, or keeps each alt at a set amount, using two game clients on one PC. Requires AutoRetainer (character list), Lifestream (relogs and world travel) and MappingTheRealm (walking). Use /tradesies to open.",
+  "ApplicableVersion": "any",
+  "RepoUrl": "https://github.com/baanderson40/Tradesies",
+  "IconUrl": "https://raw.githubusercontent.com/baanderson40/Tradesies/main/images/icon.png",
+  "Tags": [
+    "trade",
+    "alts",
+    "gil",
+    "multibox"
+  ],
+  "AcceptsFeedback": true,
+  "FeedbackMessage": "Please report issues or suggestions via GitHub."
+}

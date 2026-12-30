@@ -403,7 +403,7 @@ public class SummaryTests
     [Fact]
     public void SplitLabel_SeparatesTheWorld()
     {
-        Assert.Equal(("Syn Vanos'", "Gilgamesh"), SummaryText.SplitLabel("Syn Vanos' (Gilgamesh)"));
+        Assert.Equal(("Alt'", "Gilgamesh"), SummaryText.SplitLabel("Alt' (Gilgamesh)"));
         Assert.Equal(("(mule)", ""), SummaryText.SplitLabel("(mule)"));
         Assert.Equal(("Plain", ""), SummaryText.SplitLabel("Plain"));
     }
@@ -411,8 +411,8 @@ public class SummaryTests
     [Fact]
     public void Titler_ShowsOnlyTheWorldWhenAllShareAName()
     {
-        var t = SummaryText.Titler(["Syn Vanos' (Gilgamesh)", "Syn Vanos' (Cactuar)"]);
-        Assert.Equal("Gilgamesh", t("Syn Vanos' (Gilgamesh)"));
+        var t = SummaryText.Titler(["Alt' (Gilgamesh)", "Alt' (Cactuar)"]);
+        Assert.Equal("Gilgamesh", t("Alt' (Gilgamesh)"));
         var t2 = SummaryText.Titler(["Alice (Gilgamesh)", "Bob (Cactuar)"]);
         Assert.Equal("Alice (Gilgamesh)", t2("Alice (Gilgamesh)"));
         var t3 = SummaryText.Titler(["Solo (Gilgamesh)"]);
