@@ -22,7 +22,7 @@ public sealed class AltSession(Configuration cfg, Characters characters, Session
     public async Task Run(CancellationToken ct)
     {
         try { await RunCore(ct); }
-        finally { peer?.Dispose(); }
+        finally { peer?.Dispose(); progress.Link = ""; }
     }
 
     /// <summary>The connection dropped: connect again, say Hello and take the setup (the mule starts that pass over).</summary>
@@ -45,9 +45,11 @@ public sealed class AltSession(Configuration cfg, Characters characters, Session
         Log.Info($"alt: {all.Count} known characters: {string.Join(", ", all.Select(c => $"{c.Name}@{c.World}"))}");
 
         setStatus("Connecting to mule client");
+        progress.Link = "connecting";
         peer = await PeerFactory.Connect(cfg.Port, TimeSpan.FromSeconds(30), ct, Log.Debug);
         peer.Send(await HelloMessage());
         var setup = await peer.Expect(TimeSpan.FromSeconds(30), ct, MsgType.Setup);
+        progress.Link = "connected";
         Log.Info($"alt: setup from mule {setup.MuleName}@{setup.MuleWorld}, city {setup.City}, dryRun={setup.DryRun}");
 
         var rv = Cities.Get(setup.City);

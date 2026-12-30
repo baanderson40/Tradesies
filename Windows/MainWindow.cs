@@ -17,6 +17,7 @@ public sealed class MainWindow : Window
 {
     private static readonly string[] TabNames = ["Overview", "Plans", "Settings", "Log"];
 
+    private const string AltTagTip = "Set on the alt client. The mule client follows the alt's values where it uses them, so these are read-only on the mule.";
     private const string ControlNote = "Set on the alt client: the mule uses the alt's value, so this is greyed out in Mule mode.";
     private const string AltNote = "Alt only: the mule does not use this, so it is greyed out in Mule mode.";
 
@@ -120,7 +121,10 @@ public sealed class MainWindow : Window
 
     private static float CardRound => 4f * ImGuiHelpers.GlobalScale;
 
-    private WindowTheme theme = WindowTheme.EorzeaDark;
+    private readonly HashSet<int> summaryRows = [];
+    private bool queueOpen = true;
+    private bool summaryOpen;
+    private WindowTheme theme = WindowTheme.TealGold;
     private Vector4 Hint => theme.Accent;
     private Vector4 Warn => theme.Gold;
     private Vector4 Dim => theme.Dim;
@@ -150,9 +154,9 @@ public sealed class MainWindow : Window
     /// Whole-number input that shows thousands separators (1,234,567). While you type, the text is left alone;
     /// commas and other non-digits are ignored when the value is read.
     /// </summary>
-    private bool NumberField(string id, ref uint value, float width)
+    private bool NumberField(string id, ref uint value, float width, bool grouped = true)
     {
-        var text = activeNum == id && numBuf.TryGetValue(id, out var typed) ? typed : value.ToString("N0");
+        var text = activeNum == id && numBuf.TryGetValue(id, out var typed) ? typed : value.ToString(grouped ? "N0" : "0");
         ImGui.SetNextItemWidth(width);
         var edited = ImGui.InputText($"##{id}", ref text, 16, ImGuiInputTextFlags.AutoSelectAll);
         if (ImGui.IsItemActive()) { activeNum = id; numBuf[id] = text; }
@@ -164,10 +168,156 @@ public sealed class MainWindow : Window
         return true;
     }
 
-    private bool ComboField(string id, string label, ref int value, string items, string tip, string? owner = null)
+    /// <summary>Choice shown as joined buttons. The selected one is filled (with its own colour when given); one tooltip covers the row.</summary>
+    private bool Segmented(string id, string[] labels, ref int selected, float width, string tip, Vector4[]? colors = null)
+    {
+        var s = ImGuiHelpers.GlobalScale;
+        var height = ImGui.GetFrameHeight();
+        var radius = Math.Min(8f * s, height * 0.5f);
+        // equal segments, each wide enough for the longest label; the row grows past the requested width when it must (up to the window)
+        var need = (labels.Max(l => ImGui.CalcTextSize(l).X) + 16f * s) * labels.Length;
+        width = Math.Max(20f * s, Math.Min(Math.Max(width, need), Math.Max(width, ImGui.GetContentRegionAvail().X)));
+        var each = MathF.Floor(width / labels.Length);
+        var changed = false;
+        var dl = ImGui.GetWindowDrawList();
+        ImGui.PushID(id);
+        ImGui.BeginGroup();
+        for (var i = 0; i < labels.Length; i++)
+        {
+            if (i > 0) ImGui.SameLine(0f, 0f);
+            var w = i == labels.Length - 1 ? Math.Max(20f * s, width) - each * (labels.Length - 1) : each;
+            var p = ImGui.GetCursorScreenPos();
+            if (ImGui.InvisibleButton($"##seg{i}", new Vector2(w, height)) && selected != i) { selected = i; changed = true; }
+            var hovered = ImGui.IsItemHovered();
+            if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            var on = selected == i;
+            var accent = colors != null && i < colors.Length ? colors[i] : theme.Gold;
+            var flags = labels.Length == 1 ? ImDrawFlags.RoundCornersAll
+                : i == 0 ? ImDrawFlags.RoundCornersLeft
+                : i == labels.Length - 1 ? ImDrawFlags.RoundCornersRight : ImDrawFlags.RoundCornersNone;
+            var max = p + new Vector2(w, height);
+            dl.AddRectFilled(p, max, U32(on ? Tint(accent, hovered ? 0.42f : 0.34f) : hovered ? theme.ControlHover : theme.Control), radius, flags);
+            dl.AddRect(p, max, U32(on ? accent : theme.Grid), radius, flags);
+            if (ImGui.IsItemFocused() && ImGui.GetIO().NavVisible) dl.AddRect(p - new Vector2(s), max + new Vector2(s), U32(theme.Gold), radius, flags);
+            var size = ImGui.CalcTextSize(labels[i]);
+            dl.PushClipRect(p, max, true);
+            dl.AddText(new Vector2(p.X + Math.Max(6f * s, (w - size.X) * 0.5f), p.Y + (height - size.Y) * 0.5f), U32(on ? theme.Text : theme.Dim), labels[i]);
+            dl.PopClipRect();
+        }
+
+        ImGui.EndGroup();
+        ImGui.PopID();
+        Tip(tip);
+        return changed;
+    }
+
+    private bool SegmentField(string id, string label, ref int value, string[] labels, string tip, Vector4[]? colors = null)
     {
         ImGui.TextWrapped(label);
-        if (owner != null) { ImGui.SameLine(); OwnerTag(owner); }
+        return Segmented(id, labels, ref value, CW, tip, colors);
+    }
+
+    // ---- pills (small rounded read-only badges)
+
+    private Vector2 PillSize(string text)
+    {
+        var s = ImGuiHelpers.GlobalScale;
+        var t = ImGui.CalcTextSize(text);
+        return new Vector2(t.X + 12f * s, t.Y + 2f * s);
+    }
+
+    private void DrawPill(ImDrawListPtr dl, Vector2 p, string text, Vector4 color)
+    {
+        var s = ImGuiHelpers.GlobalScale;
+        var size = PillSize(text);
+        dl.AddRectFilled(p, p + size, U32(Tint(color, 0.18f)), size.Y * 0.5f);
+        dl.AddRect(p, p + size, U32(Tint(color, 0.55f)), size.Y * 0.5f);
+        dl.AddText(p + new Vector2(6f * s, 1f * s), U32(color), text);
+    }
+
+    /// <summary>A pill on the current line, centred on a text line (or a frame widget's height when <paramref name="frame"/>).</summary>
+    private void Pill(string text, Vector4 color, bool frame = false)
+    {
+        var size = PillSize(text);
+        var h = frame ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight();
+        var p = ImGui.GetCursorScreenPos();
+        p.Y += MathF.Round(Math.Max(0f, (h - size.Y) * 0.5f));
+        ImGui.Dummy(new Vector2(size.X, h));
+        DrawPill(ImGui.GetWindowDrawList(), p, text, color);
+    }
+
+    /// <summary>Cut text with "..." so it fits <paramref name="maxWidth"/>.</summary>
+    private static string Ellipsize(string text, float maxWidth)
+    {
+        if (ImGui.CalcTextSize(text).X <= maxWidth) return text;
+        const string dots = "...";
+        var room = maxWidth - ImGui.CalcTextSize(dots).X;
+        int lo = 0, hi = text.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (ImGui.CalcTextSize(text[..mid]).X <= room) lo = mid; else hi = mid - 1;
+        }
+
+        return text[..lo].TrimEnd() + dots;
+    }
+
+    /// <summary>Gold chevron and title that opens or closes a section (replaces ImGui's full-width header bar).</summary>
+    private void ChevronHeader(string id, string title, ref bool expanded, string? detail = null)
+    {
+        var s = ImGuiHelpers.GlobalScale;
+        var lh = ImGui.GetTextLineHeight();
+        var p = ImGui.GetCursorScreenPos();
+        var width = Math.Max(40f * s, ImGui.GetContentRegionAvail().X);
+        if (ImGui.InvisibleButton($"##{id}", new Vector2(width, lh + 2f * s))) expanded = !expanded;
+        var hovered = ImGui.IsItemHovered();
+        if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+        var color = hovered ? theme.Text : theme.Gold;
+        var dl = ImGui.GetWindowDrawList();
+        var icon = expanded ? FontAwesomeIcon.ChevronDown : FontAwesomeIcon.ChevronRight;
+        var iconSize = IconSize(icon);
+        DrawIcon(dl, icon, p + new Vector2(2f * s, (lh - iconSize.Y) * 0.5f + 1f * s), color);
+        dl.AddText(p + new Vector2(18f * s, 1f * s), U32(color), title);
+        if (detail != null) dl.AddText(p + new Vector2(18f * s + ImGui.CalcTextSize(title).X + 10f * s, 1f * s), U32(theme.Dim), detail);
+        if (ImGui.IsItemFocused() && ImGui.GetIO().NavVisible) dl.AddRect(p - new Vector2(2f * s), p + new Vector2(width, lh + 2f * s) + new Vector2(2f * s), U32(theme.Gold), 3f * s);
+    }
+
+    /// <summary>Table header row: tinted band, muted labels and a faint gold line under it (same sorting and resizing as the default).</summary>
+    private void HeadersRow()
+    {
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+        ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, U32(theme.Band));
+        var pad = ImGui.GetStyle().CellPadding;
+        ImGui.PushStyleColor(ImGuiCol.Text, theme.Dim);
+        for (var i = 0; i < ImGui.TableGetColumnCount(); i++)
+        {
+            if (!ImGui.TableSetColumnIndex(i)) continue;
+            var top = ImGui.GetCursorScreenPos();
+            var w = ImGui.GetContentRegionAvail().X;
+            ImGui.PushID(i);
+            ImGui.TableHeader(ImGui.TableGetColumnName(i));
+            ImGui.PopID();
+            var y = MathF.Floor(top.Y + ImGui.GetTextLineHeight() + pad.Y) - 1f;
+            ImGui.GetWindowDrawList().AddLine(new Vector2(top.X - pad.X, y), new Vector2(top.X + w + pad.X, y), U32(theme.Gold with { W = 0.35f }), 1f);
+        }
+
+        ImGui.PopStyleColor();
+    }
+
+    /// <summary>Red tint for buttons that delete things. Pair with <see cref="PopDanger"/>.</summary>
+    private void PushDanger()
+    {
+        ImGui.PushStyleColor(ImGuiCol.Button, Tint(theme.Bad, 0.30f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, Tint(theme.Bad, 0.45f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, Tint(theme.Bad, 0.60f));
+        ImGui.PushStyleColor(ImGuiCol.Border, Tint(theme.Bad, 0.70f));
+    }
+
+    private static void PopDanger() => ImGui.PopStyleColor(4);
+
+    private bool ComboField(string id, string label, ref int value, string items, string tip)
+    {
+        ImGui.TextWrapped(label);
         ImGui.SetNextItemWidth(CW);
         PushComboRound();
         var r = ImGui.Combo($"##{id}", ref value, items);
@@ -176,32 +326,36 @@ public sealed class MainWindow : Window
         return r;
     }
 
-    private bool IntField(string id, string label, ref int value, string tip, string? owner = null)
+    /// <summary>
+    /// Write a slider's value inside its bar, at the end away from the thumb so the thumb never covers it.
+    /// Call right after the slider is drawn.
+    /// </summary>
+    private void SliderValue(string text, float frac)
+    {
+        var s = ImGuiHelpers.GlobalScale;
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var size = ImGui.CalcTextSize(text);
+        var x = frac < 0.5f ? max.X - size.X - 8f * s : min.X + 8f * s;
+        ImGui.GetWindowDrawList().AddText(new Vector2(x, min.Y + (max.Y - min.Y - size.Y) * 0.5f), U32(theme.Text), text);
+    }
+
+    private bool SliderIntField(string id, string label, ref int value, int min, int max, string tip)
     {
         ImGui.TextWrapped(label);
-        if (owner != null) { ImGui.SameLine(); OwnerTag(owner); }
         ImGui.SetNextItemWidth(CW);
-        var r = ImGui.InputInt($"##{id}", ref value);
+        var r = ImGui.SliderInt($"##{id}", ref value, min, max, "");
+        SliderValue(value.ToString(), max > min ? (value - min) / (float)(max - min) : 0f);
         Tip(tip);
         return r;
     }
 
-    private bool SliderIntField(string id, string label, ref int value, int min, int max, string tip, string? owner = null)
+    private bool SliderFloatField(string id, string label, ref float value, float min, float max, string tip)
     {
         ImGui.TextWrapped(label);
-        if (owner != null) { ImGui.SameLine(); OwnerTag(owner); }
         ImGui.SetNextItemWidth(CW);
-        var r = ImGui.SliderInt($"##{id}", ref value, min, max);
-        Tip(tip);
-        return r;
-    }
-
-    private bool SliderFloatField(string id, string label, ref float value, float min, float max, string tip, string? owner = null)
-    {
-        ImGui.TextWrapped(label);
-        if (owner != null) { ImGui.SameLine(); OwnerTag(owner); }
-        ImGui.SetNextItemWidth(CW);
-        var r = ImGui.SliderFloat($"##{id}", ref value, min, max);
+        var r = ImGui.SliderFloat($"##{id}", ref value, min, max, "");
+        SliderValue(value.ToString("0.0"), max > min ? (value - min) / (max - min) : 0f);
         Tip(tip);
         return r;
     }
@@ -227,15 +381,11 @@ public sealed class MainWindow : Window
     /// <summary>One line above the tabs, visible on every tab.</summary>
     private void DrawStatusLine()
     {
-        var s = ImGuiHelpers.GlobalScale;
         var status = session.Status;
         var color = status.StartsWith("Error", StringComparison.Ordinal) ? theme.Bad : session.Running ? theme.Good : theme.Dim;
-        var p = ImGui.GetCursorScreenPos();
-        var lh = ImGui.GetTextLineHeight();
-        ImGui.GetWindowDrawList().AddCircleFilled(new Vector2(p.X + 5f * s, p.Y + lh * 0.5f), 4f * s, U32(color));
-        ImGui.Dummy(new Vector2(14f * s, lh));
-        ImGui.SameLine(0, 0);
-        ImGui.TextWrapped(Nav.WaitText is { } wait ? $"{config.Role}: {status} - waiting for navigation: {wait}" : $"{config.Role}: {status}");
+        Pill(config.Role.ToString(), color);
+        ImGui.SameLine();
+        ImGui.TextWrapped(Nav.WaitText is { } wait ? $"{status} - waiting for navigation: {wait}" : status);
         if (openConfirm) { ImGui.OpenPopup("Confirm start"); openConfirm = false; }
         DrawConfirm();
     }
@@ -244,8 +394,8 @@ public sealed class MainWindow : Window
 
     private Vector4 Tint(Vector4 c, float t) => Vector4.Lerp(theme.Card, c, t);
 
-    private bool ColorButton(string id, FontAwesomeIcon icon, string label, Vector4 color, float width)
-        => ImGuiComponents.IconButtonWithText(icon, $"{label}##{id}", Tint(color, 0.55f), Tint(color, 0.9f), Tint(color, 0.75f), new Vector2(width, 0));
+    private bool ColorButton(string id, FontAwesomeIcon icon, string label, Vector4 color, float width, float strength = 0.55f)
+        => ImGuiComponents.IconButtonWithText(icon, $"{label}##{id}", Tint(color, strength), Tint(color, strength + 0.3f), Tint(color, strength + 0.15f), new Vector2(width, 0));
 
     /// <summary>Tooltip for a queue row: the characters this plan runs with (the one being traded with right now is marked).</summary>
     private void CharactersTooltip(Plan plan, string currentName)
@@ -286,15 +436,22 @@ public sealed class MainWindow : Window
         var h = Math.Max(44f * s, 6f * s + lineH + detailSize.Y + (chipsH > 0 ? 3f * s + chipsH : 0f) + 6f * s);
         ImGui.Dummy(new Vector2(width, h));
         var after = ImGui.GetCursorScreenPos();
-        var bg = current ? Tint(stripe, 0.26f) : !enabled ? Tint(theme.Dim, 0.1f) : theme.Card;
+        var bg = current ? theme.ControlHover : !enabled ? Tint(theme.Dim, 0.1f) : theme.Card;
         dl.AddRectFilled(p, p + new Vector2(width, h), U32(bg), CardRound);
-        dl.AddRect(p, p + new Vector2(width, h), U32(current ? stripe : theme.Grid), CardRound);
+        dl.AddRect(p, p + new Vector2(width, h), U32(current ? theme.Accent : theme.Grid), CardRound);
         dl.AddRectFilled(p, new Vector2(p.X + 4 * s, p.Y + h), U32(dim ? Tint(stripe, 0.4f) : stripe), CardRound, ImDrawFlags.RoundCornersLeft);
         ModeTile(dl, p + new Vector2(10f * s, 8f * s), tile, mode, dim);
         var text = dim ? theme.Dim : theme.Text;
         var y = p.Y + 6f * s;
-        dl.AddText(new Vector2(p.X + textX, y), U32(text), title);
-        if (!enabled) dl.AddLine(new Vector2(p.X + textX, y + lineH * 0.55f), new Vector2(p.X + textX + ImGui.CalcTextSize(title).X, y + lineH * 0.55f), U32(theme.Dim), 1f);
+        var pillW = enabled ? 0f : PillSize("disabled").X + 8f * s;
+        var shown = Ellipsize(title, Math.Max(30f * s, wrap - pillW - (charCount >= 0 ? 44f * s : 0f)));
+        var shownW = ImGui.CalcTextSize(shown).X;
+        dl.AddText(new Vector2(p.X + textX, y), U32(text), shown);
+        if (!enabled)
+        {
+            dl.AddLine(new Vector2(p.X + textX, y + lineH * 0.55f), new Vector2(p.X + textX + shownW, y + lineH * 0.55f), U32(theme.Dim), 1f);
+            DrawPill(dl, new Vector2(p.X + textX + shownW + 8f * s, y + (lineH - PillSize("disabled").Y) * 0.5f), "disabled", theme.Dim);
+        }
         y += lineH;
         dl.AddText(ImGui.GetFont(), ImGui.GetFontSize(), new Vector2(p.X + textX, y), U32(theme.Dim), detail, wrap);
         y += detailSize.Y + 3f * s;
@@ -339,7 +496,7 @@ public sealed class MainWindow : Window
         else
         {
             if (!canStart) ImGui.BeginDisabled();
-            if (ColorButton("start", FontAwesomeIcon.Play, $"Start ({config.Role}{(config.DryRun ? ", dry run" : "")})", theme.Accent, full))
+            if (ColorButton("start", FontAwesomeIcon.Play, $"Start ({config.Role}{(config.DryRun ? ", dry run" : "")})", theme.Gold, full, 0.38f))
             {
                 if (config.Role == Role.Alt && config.ConfirmStart) openConfirm = true;
                 else session.Start();
@@ -366,7 +523,7 @@ public sealed class MainWindow : Window
             if (pr.CharCount > 0)
             {
                 var frac = Math.Clamp((pr.CharIndex - 1) / (float)pr.CharCount, 0f, 1f);
-                RoundProgress(frac, 8f * s);
+                RoundProgress(frac, ImGui.GetTextLineHeight() + 4f * s, $"{pr.CharIndex} / {pr.CharCount}");
                 ImGui.TextWrapped($"Character {pr.CharIndex} / {pr.CharCount}: {pr.CharName} - pass {pr.Pass}");
             }
             else if (pr.CharName.Length > 0) ImGui.TextWrapped($"Serving {pr.CharName} - pass {pr.Pass}");
@@ -374,10 +531,9 @@ public sealed class MainWindow : Window
             if (session.Stats is { } st) ImGui.TextWrapped($"Moved so far: {st.TotalGilLong:N0} gil, {st.TotalItems().Values.Sum(v => (long)v):N0} items in {st.Moves} transfers");
         }
 
-        ImGui.Spacing();
-
         // plan queue
-        if (ImGui.CollapsingHeader("Plan queue", ImGuiTreeNodeFlags.DefaultOpen))
+        ChevronHeader("queuehdr", "Plan queue", ref queueOpen);
+        if (queueOpen)
         {
             if (IsMule)
             {
@@ -394,7 +550,7 @@ public sealed class MainWindow : Window
                 for (var i = 0; i < config.Plans.Count; i++)
                 {
                     var p = config.Plans[i];
-                    var detail = $"{ModeShort(p.Mode)} - {ModeDirection(p.Mode)} - {p.Cids.Count} character{(p.Cids.Count == 1 ? "" : "s")}{(p.Enabled ? "" : " - disabled")}";
+                    var detail = $"{ModeShort(p.Mode)} - {ModeDirection(p.Mode)} - {p.Cids.Count} character{(p.Cids.Count == 1 ? "" : "s")}";
                     var isCurrent = running && p.Id == pr.PlanId;
                     QueueRow($"{i + 1}. {p.Name}", detail, EntryChips(p.Entries, p.Mode), p.Mode,
                         isCurrent, running && pr.IsDone(p.Id), p.Enabled, p.Cids.Count, () => CharactersTooltip(p, isCurrent ? pr.CharName : ""));
@@ -403,8 +559,11 @@ public sealed class MainWindow : Window
         }
 
         // last run summary
-        if (!running && session.Summary.Length > 0 && ImGui.CollapsingHeader("Last run summary"))
-            DrawSummary();
+        if (!running && session.Summary.Length > 0)
+        {
+            ChevronHeader("sumhdr", "Last run summary", ref summaryOpen);
+            if (summaryOpen) DrawSummary();
+        }
     }
 
     // ---------------------------------------------------------------- last run summary
@@ -433,8 +592,8 @@ public sealed class MainWindow : Window
 
     private void SummaryBody(SummaryRow row)
     {
-        if (row.Gave.Any || !row.Received.Any) ChipsBlock("Gave", theme.Gold, row.Gave);
-        if (row.Received.Any || !row.Gave.Any) ChipsBlock("Received", theme.Good, row.Received);
+        if (row.Gave.Any || !row.Received.Any) ChipsBlock("Gave", theme.Give, row.Gave);
+        if (row.Received.Any || !row.Gave.Any) ChipsBlock("Received", theme.Copper, row.Received);
     }
 
     /// <summary>The last run as a list: totals up top, one collapsed row per character (click to open), skips at the bottom.</summary>
@@ -456,19 +615,14 @@ public sealed class MainWindow : Window
         for (var i = 0; i < data.Rows.Count; i++)
         {
             var row = data.Rows[i];
-            var open = ImGui.TreeNodeEx($"{row.Title}###sumrow{i}", ImGuiTreeNodeFlags.SpanAvailWidth);
-            if (!open)
-            {
-                ImGui.SameLine();
-                ImGui.TextColored(theme.Dim, $"gave {SummaryText.Brief(row.Gave)}  |  received {SummaryText.Brief(row.Received)}");
-            }
-
+            var open = summaryRows.Contains(i);
+            ChevronHeader($"sumrow{i}", row.Title, ref open, open ? null : $"gave {SummaryText.Brief(row.Gave)}  |  received {SummaryText.Brief(row.Received)}");
+            if (open) summaryRows.Add(i); else summaryRows.Remove(i);
             Tip($"{row.Label}. Click to show what moved.");
             if (!open) continue;
             ImGui.Indent(14f * s);
             SummaryBody(row);
             ImGui.Unindent(14f * s);
-            ImGui.TreePop();
         }
 
         ImGui.Separator();
@@ -511,7 +665,7 @@ public sealed class MainWindow : Window
     private float cardWidth;
 
     /// <summary>Open a settings card: rounded box with an icon, a gold title and a dim subtitle. Pair with <see cref="EndCard"/>.</summary>
-    private void BeginCard(FontAwesomeIcon icon, string title, string? subtitle = null)
+    private void BeginCard(FontAwesomeIcon icon, string title, string? subtitle = null, string? tag = null, string? tagTip = null)
     {
         var s = ImGuiHelpers.GlobalScale;
         var pad = 10f * s;
@@ -526,6 +680,13 @@ public sealed class MainWindow : Window
         using (Plugin.PluginInterface.UiBuilder.IconFontHandle.Push()) ImGui.TextColored(theme.Gold, icon.ToIconString());
         ImGui.SameLine();
         ImGui.TextColored(theme.Gold, title);
+        if (tag != null)
+        {
+            ImGui.SameLine();
+            Pill(tag, theme.Good);
+            if (tagTip != null) Tip(tagTip);
+        }
+
         if (!string.IsNullOrEmpty(subtitle)) Wrapped(subtitle, Dim);
         ImGui.Spacing();
     }
@@ -545,21 +706,6 @@ public sealed class MainWindow : Window
         ImGui.Dummy(new Vector2(1, 8f * s));
     }
 
-    /// <summary>Small tag after a setting's label saying which client the setting belongs to ("Mule" or "Alt").</summary>
-    private void OwnerTag(string owner)
-    {
-        var s = ImGuiHelpers.GlobalScale;
-        var color = theme.Good;
-        var size = new Vector2(ImGui.CalcTextSize(owner).X + 10f * s, ImGui.GetTextLineHeight() + 2f * s);
-        var p = ImGui.GetCursorScreenPos();
-        ImGui.Dummy(size);
-        var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(p, p + size, U32(Tint(color, 0.18f)), CardRound);
-        dl.AddRect(p, p + size, U32(Tint(color, 0.5f)), CardRound);
-        dl.AddText(p + new Vector2(5f * s, 1f * s), U32(color), owner);
-        Tip("Set on the alt client. The mule client follows the alt's value where it uses the setting.");
-    }
-
     /// <summary>Just the on/off switch (no label). True when clicked; the value is flipped unless the control is gated.</summary>
     private bool Switch(string id, ref bool value, string tip)
     {
@@ -570,23 +716,24 @@ public sealed class MainWindow : Window
         var hovered = ImGui.IsItemHovered();
         Tip(tip);
         var dl = ImGui.GetWindowDrawList();
-        var track = value ? Tint(theme.Accent, hovered ? 0.95f : 0.8f) : Tint(theme.Dim, hovered ? 0.4f : 0.28f);
+        var track = value ? Tint(theme.Accent, hovered ? 0.95f : 0.8f) : hovered ? theme.ControlHover : theme.Control;
         dl.AddRectFilled(p, p + size, U32(track), size.Y * 0.5f);
+        if (!value) dl.AddRect(p, p + size, U32(theme.Grid), size.Y * 0.5f);
+        if (ImGui.IsItemFocused() && ImGui.GetIO().NavVisible) dl.AddRect(p - new Vector2(2f * s), p + size + new Vector2(2f * s), U32(theme.Gold), size.Y * 0.5f + 2f * s);
         var knobX = value ? p.X + size.X - size.Y * 0.5f : p.X + size.Y * 0.5f;
-        dl.AddCircleFilled(new Vector2(knobX, p.Y + size.Y * 0.5f), size.Y * 0.5f - 2.5f * s, U32(value ? theme.Text : theme.Dim));
+        dl.AddCircleFilled(new Vector2(knobX, p.Y + size.Y * 0.5f), size.Y * 0.5f - 2.5f * s, U32(value ? theme.Knob : theme.Dim));
         if (clicked) value = !value;
         return clicked;
     }
 
     /// <summary>On/off switch with a wrapped label to its right. Clicking the label toggles it too.</summary>
-    private bool Toggle(string id, string label, ref bool value, string tip, string? owner = null)
+    private bool Toggle(string id, string label, ref bool value, string tip)
     {
         var clicked = Switch(id, ref value, tip);
         ImGui.SameLine();
         ImGui.TextWrapped(label);
         if (ImGui.IsItemClicked() && !gateOpen) { value = !value; clicked = true; }
         Tip(tip);
-        if (owner != null) { ImGui.SameLine(); OwnerTag(owner); }
         return clicked;
     }
 
@@ -600,8 +747,8 @@ public sealed class MainWindow : Window
         var p = ImGui.GetCursorScreenPos();
         ImGui.Dummy(size);
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(p, p + size, U32(Tint(color, 0.16f)), CardRound);
-        dl.AddRect(p, p + size, U32(Tint(color, 0.5f)), CardRound);
+        dl.AddRectFilled(p, p + size, U32(Tint(color, 0.16f)), size.Y * 0.5f);
+        dl.AddRect(p, p + size, U32(Tint(color, 0.5f)), size.Y * 0.5f);
         dl.AddCircleFilled(new Vector2(p.X + 11f * s, p.Y + size.Y * 0.5f), 4f * s, U32(color));
         dl.AddText(p + new Vector2(20f * s, 3f * s), U32(theme.Text), text);
     }
@@ -615,13 +762,13 @@ public sealed class MainWindow : Window
             ? (Rec != null
                 ? $"Mule: showing the settings received from the alt client ({Rec.From}, {Rec.At:g}). They are read-only here and refresh each time a run starts."
                 : "Mule: this client follows the alt client's settings. They will appear here (read-only) after the first run starts.")
-            : "Alt: you set where and how to meet, and the plans. The mule follows these settings and starts moving once this client connects.", Hint);
+            : "Alt: you set where and how to meet, and the plans. The mule follows these settings and starts moving once this client connects.", Dim);
         ImGui.Spacing();
 
         // ---- Role
         BeginCard(FontAwesomeIcon.UserCog, "Role", "What this game client does. Run one mule client and one alt client.");
         var role = (int)config.Role;
-        if (ComboField("role", "Role", ref role, "Mule\0Alt\0",
+        if (SegmentField("role", "Role", ref role, ["Mule", "Alt"],
                 "What this game client does. Mule = the character that stays put and trades with everyone. Alt = the client that logs through your other characters. Run one of each."))
         {
             config.Role = (Role)role;
@@ -631,19 +778,19 @@ public sealed class MainWindow : Window
         EndCard();
 
         // ---- Meeting
-        BeginCard(FontAwesomeIcon.MapMarkerAlt, "Meeting", "Where and how the characters meet. Set on the alt client.");
+        BeginCard(FontAwesomeIcon.MapMarkerAlt, "Meeting", "Where and how the characters meet.", "Alt", AltTagTip);
         Gate(!IsMule, ControlNote);
         var city = (int)(Rec?.City ?? config.City);
-        if (ComboField("city", "Rendezvous city", ref city, "Limsa Lominsa\0Gridania\0Ul'dah\0",
-                "Starter city where the characters meet. Set this on the alt client; the mule client receives it automatically.", "Alt"))
+        if (SegmentField("city", "Rendezvous city", ref city, ["Limsa", "Gridania", "Ul'dah"],
+                "Starter city (Limsa Lominsa, Gridania or Ul'dah) where the characters meet. Set this on the alt client; the mule client receives it automatically."))
         {
             config.City = (City)city;
             changed = true;
         }
 
         var mode = (int)(Rec?.Mode ?? config.Mode);
-        if (ComboField("mode", "Meeting mode", ref mode, "Alts visit the mule\0Mule visits the alts\0",
-                "Who changes world. 'Alts visit the mule': each alt hops to the mule's world and returns home afterwards. 'Mule visits the alts': alts stay on their home worlds and the mule hops to each alt's world (alts are grouped by data center and world to minimise travel), then returns home at the end.", "Alt"))
+        if (SegmentField("mode", "Meeting mode", ref mode, ["Alts travel", "Mule travels"],
+                "Who changes world. 'Alts travel' (alts visit the mule): each alt hops to the mule's world and returns home afterwards. 'Mule travels' (mule visits the alts): alts stay on their home worlds and the mule hops to each alt's world (alts are grouped by data center and world to minimise travel), then returns home at the end."))
         {
             config.Mode = (MeetingMode)mode;
             changed = true;
@@ -651,7 +798,7 @@ public sealed class MainWindow : Window
 
         var tol = Rec?.Tolerance ?? config.ApproachTolerance;
         if (SliderFloatField("tol", "Meeting spot tolerance (yalms)", ref tol, 1f, 10f,
-                "How far from the meeting point the first character to arrive may stand. Set on the alt client.", "Alt"))
+                "How far from the meeting point the first character to arrive may stand. Set on the alt client."))
         {
             config.ApproachTolerance = tol;
             changed = true;
@@ -659,7 +806,7 @@ public sealed class MainWindow : Window
 
         var td = Rec?.TradeDistance ?? config.TradeDistance;
         if (SliderFloatField("tdist", "Trade distance (yalms)", ref td, 1f, 5f,
-                "How close characters must be to each other before a trade request is sent. The game's trade range is a little under 5 yalms; the default of 3 leaves margin. Set on the alt client.", "Alt"))
+                "How close characters must be to each other before a trade request is sent. The game's trade range is a little under 5 yalms; the default of 3 leaves margin. Set on the alt client."))
         {
             config.TradeDistance = td;
             changed = true;
@@ -669,11 +816,11 @@ public sealed class MainWindow : Window
         EndCard();
 
         // ---- Run options
-        BeginCard(FontAwesomeIcon.SlidersH, "Run options", "How a run behaves.");
+        BeginCard(FontAwesomeIcon.SlidersH, "Run options", "How a run behaves.", "Alt", AltTagTip);
         Gate(!IsMule, ControlNote);
         var passes = Rec?.MaxPasses ?? config.MaxPasses;
         if (SliderIntField("passes", "Max passes (revisits for PAR plans)", ref passes, 1, 6,
-                "After going through a plan's characters, the mule can send the alt client back to characters that were left short once the mule has received more stock. This limits the total number of passes per plan (1 = never revisit). Only PAR plans are ever revisited. Set on the alt client.", "Alt"))
+                "After going through a plan's characters, the mule can send the alt client back to characters that were left short once the mule has received more stock. This limits the total number of passes per plan (1 = never revisit). Only PAR plans are ever revisited. Set on the alt client."))
         {
             config.MaxPasses = passes;
             changed = true;
@@ -681,7 +828,7 @@ public sealed class MainWindow : Window
 
         var reserve = Rec?.BagReserve ?? config.BagReserve;
         if (SliderIntField("reserve", "Bag slots kept free", ref reserve, 0, 20,
-                "How many slots in the four main bag pages every character keeps free. A trade never fills the receiver's bags past this, so it can still pick things up afterwards. Items are only limited by bag space (crystals and gil have their own caps). Set on the alt client.", "Alt"))
+                "How many slots in the four main bag pages every character keeps free. A trade never fills the receiver's bags past this, so it can still pick things up afterwards. Items are only limited by bag space (crystals and gil have their own caps). Set on the alt client."))
         {
             config.BagReserve = reserve;
             changed = true;
@@ -689,7 +836,7 @@ public sealed class MainWindow : Window
 
         var dry = Rec?.DryRun ?? config.DryRun;
         if (Toggle("dry", "Dry run (plan and log only, never trade)", ref dry,
-                "Practice run: characters still travel and meet, and the plugin works out what would be traded and writes it to the Log, but no trade is ever opened. Set on the alt client.", "Alt"))
+                "Practice run: characters still travel and meet, and the plugin works out what would be traded and writes it to the Log, but no trade is ever opened. Set on the alt client."))
         {
             config.DryRun = dry;
             changed = true;
@@ -700,13 +847,31 @@ public sealed class MainWindow : Window
         Gate(!IsMule, AltNote);
         var confirm = config.ConfirmStart;
         if (Toggle("confirm", "Confirm plans before starting", ref confirm,
-                "Alt client: show the list of plans and ask for a click before the run starts.", "Alt"))
+                "Alt client: show the list of plans and ask for a click before the run starts."))
         {
             config.ConfirmStart = confirm;
             changed = true;
         }
 
         EndGate();
+
+        EndCard();
+
+        // ---- This client
+        BeginCard(FontAwesomeIcon.NetworkWired, "This client", "Settings for this game client only, and the link to the other one.");
+        ImGui.TextWrapped("Port (localhost)");
+        ImGui.SameLine();
+        var link = session.Progress.Link;
+        Pill(link.Length > 0 ? link : "not running", link == "connected" ? theme.Good : link.Length > 0 ? theme.Gold : theme.Dim);
+        Tip("The link to the other client: not running, listening (mule waiting for the alt), connecting, or connected.");
+        var port = (uint)config.Port;
+        if (NumberField("port", ref port, CW, false) && port is >= 1024 and <= 65535)
+        {
+            config.Port = (int)port;
+            changed = true;
+        }
+
+        Tip("Local network port the two game clients use to talk to each other. Must be the same on both clients (1024 to 65535). Only change it if something else already uses this port.");
 
         var sup = config.SuppressAutoRetainer;
         if (Toggle("sup", "Suppress AutoRetainer while running", ref sup,
@@ -718,24 +883,12 @@ public sealed class MainWindow : Window
 
         EndCard();
 
-        // ---- Connection
-        BeginCard(FontAwesomeIcon.NetworkWired, "Connection", "The two game clients talk over a local port.");
-        var port = config.Port;
-        if (IntField("port", "Port (localhost)", ref port,
-                "Local network port the two game clients use to talk to each other. Must be the same on both clients. Only change it if something else already uses this port."))
-        {
-            config.Port = Math.Clamp(port, 1024, 65535);
-            changed = true;
-        }
-
-        EndCard();
-
         // ---- Appearance
         BeginCard(FontAwesomeIcon.Palette, "Appearance");
-        var themeIdx = WindowTheme.Get(config.Theme) == WindowTheme.EorzeaDark ? 0 : 1;
-        if (ComboField("theme", "Theme", ref themeIdx, "Eorzea Dark\0Parchment Light\0", "Colour theme of this window."))
+        var themeIdx = Array.IndexOf(WindowTheme.All, WindowTheme.Get(config.Theme));
+        if (SegmentField("theme", "Theme", ref themeIdx, WindowTheme.All.Select(t => t.Short).ToArray(), "Colour theme of this window."))
         {
-            config.Theme = themeIdx == 0 ? WindowTheme.EorzeaDark.Id : WindowTheme.IshgardFrost.Id;
+            config.Theme = WindowTheme.All[themeIdx].Id;
             changed = true;
         }
 
@@ -763,8 +916,6 @@ public sealed class MainWindow : Window
 
     // ---------------------------------------------------------------- Plans
 
-    private const string PlanModeItems = "PAR (both ways)\0Give (to mule)\0Collect (from mule)\0";
-
     private static string ItemLabel(PlanEntry e) => e.IsGil ? "Gil" : CrystalGroups.IsGroup(e.ItemId) ? CrystalGroups.Name(e.ItemId) : $"{Inventory.ItemName(e.ItemId)}{(e.Hq ? " (HQ)" : "")}";
 
     /// <summary>Plan editor, drawn inside the selected plan's card: name, mode, item rows with their numbers, add-item combo.</summary>
@@ -782,17 +933,13 @@ public sealed class MainWindow : Window
         Tip("A label for this plan, shown on its card and in stages.");
 
         var mode = (int)plan.Mode;
-        ImGui.SetNextItemWidth(Math.Max(80f * s, Math.Min(CW, width - 60f * s)));
-        PushComboRound();
-        var modeChanged = ImGui.Combo("##planmode", ref mode, PlanModeItems);
-        PopComboRound();
+        var modeChanged = Segmented("planmode", ["PAR", "Give", "Collect"], ref mode, Math.Max(80f * s, Math.Min(CW, width - 60f * s)),
+            "How this plan moves things. PAR works both ways; Give only moves things from the character to the mule; Collect only moves things from the mule to the character. The columns below change to match.");
         if (modeChanged)
         {
             plan.Mode = (PlanMode)mode;
             changed = true;
         }
-
-        Tip("How this plan moves things. PAR works both ways; Give only moves things from the character to the mule; Collect only moves things from the mule to the character. The columns below change to match.");
 
         var showKeeps = plan.Mode != PlanMode.Collect;     // character keeps
         var showMule = plan.Mode != PlanMode.Give;         // mule keeps
@@ -807,7 +954,7 @@ public sealed class MainWindow : Window
             if (showMule) ImGui.TableSetupColumn("Mule keeps", ImGuiTableColumnFlags.WidthFixed, 100f * s);
             if (showMax) ImGui.TableSetupColumn(plan.Mode == PlanMode.Give ? "Give" : "Collect", ImGuiTableColumnFlags.WidthFixed, 100f * s);
             ImGui.TableSetupColumn("##del", ImGuiTableColumnFlags.WidthFixed, 36f * s);
-            ImGui.TableHeadersRow();
+            HeadersRow();
             for (var i = 0; i < plan.Entries.Count; i++)
             {
                 var e = plan.Entries[i];
@@ -856,7 +1003,9 @@ public sealed class MainWindow : Window
                 }
 
                 ImGui.TableNextColumn();
+                PushDanger();
                 if (ImGuiComponents.IconButton(i, FontAwesomeIcon.Times)) remove = i;
+                PopDanger();
                 Tip("Remove this item from the plan.");
                 ImGui.PopID();
             }
@@ -989,7 +1138,7 @@ public sealed class MainWindow : Window
 
     private static string ModeDirection(PlanMode m) => m switch { PlanMode.Par => "both ways", PlanMode.Give => "character to mule", _ => "mule to character" };
 
-    private Vector4 ModeColor(PlanMode m) => m switch { PlanMode.Par => theme.Accent, PlanMode.Give => theme.Good, _ => theme.Copper };
+    private Vector4 ModeColor(PlanMode m) => m switch { PlanMode.Par => theme.Gold, PlanMode.Give => theme.Give, _ => theme.Copper };
 
     private string CharName(ulong cid)
     {
@@ -1034,11 +1183,11 @@ public sealed class MainWindow : Window
         var min = ImGui.GetItemRectMin();
         var max = ImGui.GetItemRectMax();
         var y = (min.Y + max.Y) * 0.5f;
-        ImGui.GetWindowDrawList().AddLine(new Vector2(max.X + 8f * ImGuiHelpers.GlobalScale, y), new Vector2(p.X + avail, y), U32(theme.Grid), 1f);
+        ImGui.GetWindowDrawList().AddLine(new Vector2(max.X + 8f * ImGuiHelpers.GlobalScale, y), new Vector2(p.X + avail, y), U32(theme.Gold with { W = 0.35f }), 1f);
     }
 
     /// <summary>Rounded progress bar with a gold fill.</summary>
-    private void RoundProgress(float frac, float height)
+    private void RoundProgress(float frac, float height, string? text = null)
     {
         var width = Math.Max(40f, ImGui.GetContentRegionAvail().X);
         var p = ImGui.GetCursorScreenPos();
@@ -1046,7 +1195,12 @@ public sealed class MainWindow : Window
         var dl = ImGui.GetWindowDrawList();
         dl.AddRectFilled(p, p + new Vector2(width, height), U32(theme.Grid), height * 0.5f);
         var w = width * Math.Clamp(frac, 0f, 1f);
-        if (w > 1f) dl.AddRectFilled(p, p + new Vector2(Math.Max(w, height), height), U32(theme.Accent), height * 0.5f);
+        if (w > 1f) dl.AddRectFilled(p, p + new Vector2(Math.Max(w, height), height), U32(Tint(theme.Gold, 0.6f)), height * 0.5f);
+        if (text != null)
+        {
+            var size = ImGui.CalcTextSize(text);
+            dl.AddText(new Vector2(p.X + (width - size.X) * 0.5f, p.Y + (height - size.Y) * 0.5f), U32(theme.Text), text);
+        }
     }
 
     /// <summary>Dim hint with an icon, for lists that have nothing in them yet.</summary>
@@ -1140,9 +1294,9 @@ public sealed class MainWindow : Window
         }
 
         var stripe = ModeColor(mode);
-        var bg = !enabled ? Tint(theme.Dim, 0.1f) : hovered ? Tint(stripe, 0.10f) : theme.Card;
+        var bg = !enabled ? Tint(theme.Dim, 0.1f) : hovered ? theme.ControlHover : theme.Card;
         dl.AddRectFilled(p, p + size, U32(bg), CardRound);
-        dl.AddRect(p, p + size, U32(hovered ? Tint(stripe, 0.7f) : theme.Grid), CardRound);
+        dl.AddRect(p, p + size, U32(hovered ? theme.Edge : theme.Grid), CardRound);
         dl.AddRectFilled(p, new Vector2(p.X + 4 * s, p.Y + size.Y), U32(enabled ? stripe : Tint(stripe, 0.4f)), CardRound, ImDrawFlags.RoundCornersLeft);
 
         var x = 12f * s;
@@ -1150,11 +1304,20 @@ public sealed class MainWindow : Window
         ModeTile(dl, p + new Vector2(x, 10f * s), 28f * s, mode, !enabled);
         var textX = x + 28f * s + 8f * s;
         var textColor = enabled ? theme.Text : theme.Dim;
-        dl.PushClipRect(p, p + size - new Vector2(closable ? 74f * s : 34f * s, 0), true);
-        dl.AddText(p + new Vector2(textX, 6 * s), U32(textColor), title);
-        if (!enabled) dl.AddLine(p + new Vector2(textX, 6 * s + ImGui.GetTextLineHeight() * 0.55f), p + new Vector2(textX + ImGui.CalcTextSize(title).X, 6 * s + ImGui.GetTextLineHeight() * 0.55f), U32(theme.Dim), 1f);
-        dl.AddText(p + new Vector2(textX, 26 * s), U32(theme.Dim), sub);
-        dl.PopClipRect();
+        var room = size.X - (closable ? 74f * s : 34f * s) - textX;
+        var pillW = enabled ? 0f : PillSize("disabled").X + 8f * s;
+        var shownTitle = Ellipsize(title, Math.Max(30f * s, room - pillW));
+        var shownSub = Ellipsize(sub, Math.Max(30f * s, room));
+        var titleW = ImGui.CalcTextSize(shownTitle).X;
+        dl.AddText(p + new Vector2(textX, 6 * s), U32(textColor), shownTitle);
+        if (!enabled)
+        {
+            dl.AddLine(p + new Vector2(textX, 6 * s + ImGui.GetTextLineHeight() * 0.55f), p + new Vector2(textX + titleW, 6 * s + ImGui.GetTextLineHeight() * 0.55f), U32(theme.Dim), 1f);
+            DrawPill(dl, p + new Vector2(textX + titleW + 8f * s, 6 * s + (ImGui.GetTextLineHeight() - PillSize("disabled").Y) * 0.5f), "disabled", theme.Dim);
+        }
+
+        dl.AddText(p + new Vector2(textX, 26 * s), U32(theme.Dim), shownSub);
+        if (hovered && (shownTitle != title || shownSub != sub)) ImGui.SetTooltip($"{title}\n{sub}");
         DrawIconCentered(dl, FontAwesomeIcon.ChevronRight, p + new Vector2(size.X - (closable ? 52f : 16f) * s, size.Y * 0.5f), theme.Dim);
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
 
@@ -1162,7 +1325,9 @@ public sealed class MainWindow : Window
         if (closable)
         {
             ImGui.SetCursorScreenPos(new Vector2(p.X + size.X - 36 * s, p.Y + (size.Y - ImGui.GetFrameHeight()) * 0.5f)); // centered with the chevron
+            PushDanger();
             if (ImGuiComponents.IconButton($"del{id}", FontAwesomeIcon.Times)) close = true;
+            PopDanger();
             Tip("Delete this plan.");
             ImGui.SetCursorScreenPos(new Vector2(p.X, p.Y + size.Y));
         }
@@ -1283,14 +1448,24 @@ public sealed class MainWindow : Window
         if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.FolderOpen, "Load")) ImGui.OpenPopup("Load preset");
         Tip(running ? "Not while a run is active." : "Replace the current plans with a saved preset.");
         ImGui.SameLine();
-        if (ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Trash, "Clear")) { pendingAction = "clear"; pendingLoad = null; ImGui.OpenPopup("Confirm replace"); }
+        PushDanger();
+        var clearClicked = ImGuiComponents.IconButtonWithText(FontAwesomeIcon.Trash, "Clear");
+        PopDanger();
+        if (clearClicked) { pendingAction = "clear"; pendingLoad = null; ImGui.OpenPopup("Confirm replace"); }
         Tip(running ? "Not while a run is active." : "Remove all plans and start with one empty plan.");
         ImGui.EndDisabled();
         if (loadedPreset != null)
         {
             ImGui.SameLine();
-            ImGui.TextColored(theme.Dim, $"{loadedPreset}{(PlansDirty ? " *" : "")}");
-            Tip("The preset these plans came from. A star means they have changed since.");
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextColored(theme.Dim, loadedPreset);
+            Tip("The preset these plans came from.");
+            if (PlansDirty)
+            {
+                ImGui.SameLine();
+                Pill("modified", theme.Gold, true);
+                Tip("The plans have changed since this preset was saved or loaded.");
+            }
         }
 
         // save
@@ -1393,7 +1568,6 @@ public sealed class MainWindow : Window
             ImGui.EndPopup();
         }
 
-        ImGui.Spacing();
         return changed;
     }
 
@@ -1458,8 +1632,8 @@ public sealed class MainWindow : Window
             var bottom = ImGui.GetItemRectMax().Y + pad;
             dl.ChannelsSetCurrent(0);
             var stripe = ModeColor(p.Mode);
-            dl.AddRectFilled(start, new Vector2(start.X + width, bottom), U32(Tint(stripe, 0.12f)), CardRound);
-            dl.AddRect(start, new Vector2(start.X + width, bottom), U32(Tint(stripe, 0.5f)), CardRound);
+            dl.AddRectFilled(start, new Vector2(start.X + width, bottom), U32(theme.Card), CardRound);
+            dl.AddRect(start, new Vector2(start.X + width, bottom), U32(theme.Grid), CardRound);
             dl.AddRectFilled(start, new Vector2(start.X + 4 * s, bottom), U32(stripe), CardRound, ImDrawFlags.RoundCornersLeft);
             dl.ChannelsMerge();
             ImGui.SetCursorScreenPos(new Vector2(start.X, bottom));
@@ -1517,8 +1691,8 @@ public sealed class MainWindow : Window
         Tip(on ? $"Showing {label} lines. Click to hide them." : $"Hiding {label} lines. Click to show them.");
         if (clicked) on = !on;
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(p, p + size, U32(Tint(color, on ? (hovered ? 0.32f : 0.22f) : 0.06f)), CardRound);
-        dl.AddRect(p, p + size, U32(Tint(color, on ? 0.7f : 0.25f)), CardRound);
+        dl.AddRectFilled(p, p + size, U32(Tint(color, on ? (hovered ? 0.32f : 0.22f) : 0.06f)), size.Y * 0.5f);
+        dl.AddRect(p, p + size, U32(Tint(color, on ? 0.7f : 0.25f)), size.Y * 0.5f);
         dl.AddText(p + new Vector2(7f * s, 3f * s), U32(on ? theme.Text : theme.Dim), text);
         if (hovered) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
         return clicked;

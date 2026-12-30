@@ -49,7 +49,9 @@ public sealed class MuleSession(Configuration cfg, SessionStats stats, Action<st
             while (!ct.IsCancellationRequested)
             {
                 setStatus("Waiting for alt client to connect");
+                progress.Link = "listening";
                 using var peer = await PeerFactory.Accept(listener, ct, Log.Debug);
+                progress.Link = "connected";
                 try
                 {
                     await Serve(peer, myName, myWorld, myCid, ct);
@@ -62,6 +64,7 @@ public sealed class MuleSession(Configuration cfg, SessionStats stats, Action<st
         finally
         {
             listener.Stop();
+            progress.Link = "";
             await ReturnHome(myWorld, ct);
             setStatus("Idle");
             Log.Info("mule: session ended");

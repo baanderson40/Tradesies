@@ -17,10 +17,13 @@ public sealed class RunProgress
     public volatile int CharIndex;
     public volatile int CharCount;
 
+    /// <summary>State of the link to the other client for the Settings tab: "", "listening", "connecting" or "connected".</summary>
+    public volatile string Link = "";
+
     public void Reset()
     {
         lock (gate) completed.Clear();
-        PlanId = PlanName = CharName = "";
+        PlanId = PlanName = CharName = Link = "";
         PlanIndex = PlanCount = Pass = CharIndex = CharCount = 0;
     }
 
