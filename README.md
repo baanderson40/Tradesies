@@ -68,7 +68,7 @@ dotnet test .\Tradesies.Tests\Tradesies.Tests.csproj -c Release
 
 ## Support
 
-This plugin is independent and is not affiliated with any Discord server, including the servers hosting [this channel](https://discord.com/channels/1001823907193552978/1001831016773730314), [this channel](https://discord.com/channels/1064448004498653245/1246635621506617375), and [this channel](https://discord.com/channels/581875019861328007/585958820061249537).
+This plugin is independent and is not affiliated with any Discord server, including [Puni.sh](https://discord.com/channels/1001823907193552978/1001831016773730314), [Combat Reborn](https://discord.com/channels/1064448004498653245/1246635621506617375), and [XIVLauncher & Dalamud](https://discord.com/channels/581875019861328007/585958820061249537).
 
 Please don’t ask questions about this plugin or request support on Discord. Use [GitHub Issues](https://github.com/baanderson40/Tradesies/issues) instead.
 
