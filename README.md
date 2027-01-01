@@ -4,6 +4,10 @@
 
 Trade items and gil between your characters.
 
+[![Latest version](https://img.shields.io/github/v/release/baanderson40/Tradesies?style=for-the-badge&label=Latest%20version&color=005B70)](https://github.com/baanderson40/Tradesies/releases/latest)
+[![Total downloads](https://img.shields.io/github/downloads/baanderson40/Tradesies/total?style=for-the-badge&label=Total%20downloads&color=005B70)](https://github.com/baanderson40/Tradesies/releases)
+[![Last release](https://img.shields.io/github/release-date/baanderson40/Tradesies?style=for-the-badge&label=Last%20release&color=005B70)](https://github.com/baanderson40/Tradesies/releases/latest)
+
 ## Features
 
 - Two game clients on one PC: a **mule** client stays on one character, an **alt** client logs through your other characters and trades with the mule.
@@ -21,7 +25,11 @@ Trade items and gil between your characters.
 
 1. In game, open `/xlsettings` → **Experimental**.
 2. Under **Custom Plugin Repositories**, add:
-   `https://raw.githubusercontent.com/baanderson40/dalamud_plugins/main/repo.json`
+
+   ```
+   https://raw.githubusercontent.com/baanderson40/dalamud_plugins/main/repo.json
+   ```
+
 3. Save, then install **Tradesies** from `/xlplugins`.
 
 Install it on both game clients.
